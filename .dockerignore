@@ -1,0 +1,12 @@
+dist
+backups
+data
+out
+tests
+docs
+assets
+mod
+*.spec
+__pycache__
+*.pyc
+*.log

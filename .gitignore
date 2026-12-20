@@ -1,0 +1,47 @@
+# 运行数据（真实数据库、上传、cookie、备份）不进 Git
+data/
+backups/
+dist/
+dist-build/
+build/
+out/
+desktop_cookies*.txt
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# 本机 / 临时
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+*.log
+.env
+.env.*
+.secrets/
+
+# 打包产物
+*.spec.bak
+
+# 内部资料（本地保留，不进 GitHub；正式发布前不公示迭代/策略/风险/待办）
+CHANGELOG.md
+deploy/
+待实现功能.txt
+docs/github-actions-tests.yml.txt
+docs/v06整改清单.md
+docs/个体工商户办理流程.md
+docs/作者账号-初始密码.csv
+docs/工作进度.md
+docs/平台方案.md
+docs/待办事项.md
+docs/收费与游戏官方风险.md
+docs/等待期可做清单.md
+docs/给GPT的项目审查摘要.md
+# 旧版界面截图 / 结构图试验样张：本地保留，GitHub 只留当前版截图
+docs/screenshots/[0-9]*.png
+docs/screenshots/v0[789]-*.png
+docs/screenshots/v1[012]-*.png
+docs/structure-map-samples/
+9F8C4D97B9AF6486024045B1021B4A7A.jpg

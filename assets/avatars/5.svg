@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.45" y2="1">
+      <stop offset="0" stop-color="#ffae79"/>
+      <stop offset="1" stop-color="#fff3af"/>
+    </linearGradient>
+    <linearGradient id="plate" x1="0" y1="0" x2="0.25" y2="1">
+      <stop offset="0" stop-color="#86fff5"/>
+      <stop offset="0.54" stop-color="#19d1cd"/>
+      <stop offset="1" stop-color="#1373aa"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0.24" y2="1">
+      <stop offset="0" stop-color="#316488"/>
+      <stop offset="1" stop-color="#101e3b"/>
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="64" fill="url(#sky)"/>
+  <g stroke="#172b48" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round">
+    <path fill="url(#plate)" d="M23 108L31 93H97L105 108L91 119L79 115L75 123H53L49 115L37 119Z"/>
+    <path fill="url(#glass)" d="M47 101L64 97L81 101V110L70 121H58L47 110Z"/>
+    <path fill="#a7fff3" stroke="none" d="M58 106H70V115H58Z"/>
+    <path fill="#4170a2" d="M22 70H15V48H23V34H35V71M106 70H113V48H105V34H93V71"/>
+    <path fill="url(#plate)" d="M22 30L35 17H93L106 30V88L91 102H37L22 88Z"/>
+    <path fill="#dbfff2" stroke="none" d="M26 32L38 21H90L100 32Z"/>
+    <path fill="#0a8f97" stroke="none" d="M82 37H102V87L92 96H82Z"/>
+    <path fill="url(#plate)" d="M22 31H106V87H22Z"/>
+    <path fill="#ae6744" d="M29 46H99V89L88 100H40L29 89Z"/>
+    <path fill="#ffc082" stroke="none" d="M31 53H89V85H78V77H50V85H31Z"/>
+    <path fill="#653832" d="M29 45H99V65H90V57H76V53H60V58H43V65H29Z"/>
+    <path fill="url(#plate)" d="M18 40H110V64H97V54H84V46H44V54H31V64H18Z"/>
+    <path fill="#faffdc" stroke="none" d="M25 44H38V49H30V57H25ZM49 35H70V39H49Z"/>
+    <path fill="#ffdd69" d="M56 32H72V47H56Z"/>
+    <path fill="#fff" stroke="none" d="M35 66H55V78H35ZM73 66H93V78H73Z"/>
+    <path fill="#3c367b" stroke="none" d="M44 66H55V78H44ZM73 66H84V78H73Z"/>
+    <path stroke="none" fill="#fff" d="M45 66H50V71H45ZM74 66H79V71H74Z"/>
+    <path fill="#7f412e" stroke="none" d="M46 82H56V88H72V82H82V96H46Z"/>
+    <path d="M57 87H71" stroke="#fff2cc" stroke-width="4"/>
+    <path fill="url(#plate)" d="M18 68H30L37 90L29 96L18 85ZM110 68H98L91 90L99 96L110 85Z"/>
+    <path fill="#fff5c6" stroke="none" d="M22 73H27V81H22ZM101 73H106V81H101Z"/>
+  </g>
+</svg>

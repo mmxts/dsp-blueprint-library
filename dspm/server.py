@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import __version__, auth, economy, paths, permissions, personal, rates, sync
 from .authors import expire_unclaimed_authors
+from .avatars import DEFAULT_CODES
 from .bpcheck import (
     BlueprintTextError,
     inspect_blueprint_text,
@@ -445,8 +446,13 @@ def api_account_profile(app: App, req: dict):
 @route("POST", r"/api/account/avatar")
 def api_account_avatar(app: App, req: dict):
     u = _require_user(req)
-    avatar = str(req["body"].get("avatar") or "").strip()
-    if avatar not in ("default:1", "default:2", "default:3"):
+    avatar = req["body"].get("avatar")
+    if not isinstance(avatar, str):
+        raise ApiError(400, "请选择预设头像或上传图片。")
+    if avatar not in DEFAULT_CODES:
+        if avatar.strip().startswith("default:"):
+            raise ApiError(400, "预设头像编号无效，请重新选择。")
+        avatar = avatar.strip()
         _image_data(avatar, 1024 * 1024)
     app.store.update_user(u["id"], avatar=avatar)
     app.store.audit(u["id"], "avatar", "default" if avatar.startswith("default:") else "upload")

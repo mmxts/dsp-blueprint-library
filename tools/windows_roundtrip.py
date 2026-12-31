@@ -101,6 +101,7 @@ def upgrade(root):
         db, sphere = verify(folder, restored=folder != live)
         assert sphere["title"] == "单层--42"
         assert (sphere["dyson_equivalent"], sphere["dyson_equivalent_source"]) == (42, "title")
+    db.update_user(2, avatar="default:7")
     db.update_blueprint(sphere["id"], dyson_equivalent=77)
     report = db.create_report(db.get_user(2), sphere["id"], "样例反馈")
     case = db.create_arbitration(report["id"], db.get_user(1), "样例申诉")
@@ -128,6 +129,7 @@ def final_check(root):
 
     for restored in (False, True):
         db, sphere = verify(root / ("restored-old" if restored else "upgraded"), restored=restored)
+        assert db.get_user(2)["avatar"] == "default:7"
         assert sphere["title"] == ("单层--42" if restored else "旧版改名--99")
         assert (sphere["dyson_equivalent"], sphere["dyson_equivalent_source"]) == (77, "manual")
         case, = db.list_arbitration_cases()
@@ -166,6 +168,7 @@ def main():
         "旧版改名保留手填当量", "订阅、关注、收藏、讨论、积分与装扮保留",
         "恢复后无会话、历史或本机配置", "五份原件逐字节一致，SQLite 完整性检查通过",
     ]}
+    result["passed"].append("旧版打开和恢复后均保留新版头像编号")
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "roundtrip.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
 

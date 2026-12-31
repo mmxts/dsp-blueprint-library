@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime
+from functools import lru_cache
 from html import escape as _html_escape
 
-from PySide6.QtCore import QByteArray, QRectF, Qt, Signal
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QRectF, Qt, Signal
 from PySide6.QtGui import (
-    QBrush, QColor, QIcon, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
+    QBrush, QColor, QIcon, QImage, QImageReader, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap,
 )
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
@@ -22,6 +24,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from ..avatars import PRESETS
 from ..kinds import kind_label, valid_kind
 from .theme import asset_path
 
@@ -188,35 +191,84 @@ def make_emoji_pixmap(text: str, size: int = 18) -> QPixmap:
 
 
 def make_avatar_pixmap(user: dict | None, size: int = 40) -> QPixmap:
-    """用户上传头像和三种默认头像共用同一层装扮。"""
+    """用户上传头像和预设头像共用同一层装扮。"""
     from .cosmetics import frame_avatar
     return frame_avatar(_portrait_pixmap(user, size), user)
 
 
+@lru_cache(maxsize=len(PRESETS))
+def _preset_bytes(code: str) -> bytes:
+    # 服务端只传编号。文件名必须由安装包中的预设表确定。
+    if code not in PRESETS:
+        return b""
+    path = asset_path(f"avatars/{code.removeprefix('default:')}.svg")
+    try:
+        return path.read_bytes()
+    except OSError:
+        return b""
+
+
+def _preset_renderer(code: str) -> QSvgRenderer | None:
+    raw = _preset_bytes(code)
+    if not raw:
+        return None
+    renderer = QSvgRenderer(QByteArray(raw))
+    return renderer if renderer.isValid() and not renderer.animated() else None
+
+
+def _uploaded_avatar(value: str) -> QPixmap:
+    # 禁止 Qt 将上传内容自动识别为 SVG，即使它声称自己是 PNG。
+    if len(value) > 1024 * 1024:
+        return QPixmap()
+    header, _, encoded = value.partition(",")
+    formats = {"png": b"png", "jpg": b"jpeg", "jpeg": b"jpeg", "gif": b"gif", "webp": b"webp"}
+    kind = header.lower().removeprefix("data:image/").removesuffix(";base64")
+    if kind not in formats:
+        return QPixmap()
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        return QPixmap()
+    buffer = QBuffer()
+    buffer.setData(raw)
+    buffer.open(QIODevice.ReadOnly)
+    reader = QImageReader(buffer, formats[kind])
+    reader.setAutoDetectImageFormat(False)
+    return QPixmap.fromImage(reader.read())
+
+
 def _portrait_pixmap(user: dict | None, size: int) -> QPixmap:
+    av = str((user or {}).get("avatar") or "")
+    if av in PRESETS and (renderer := _preset_renderer(av)):
+        # 小头像先按图稿尺寸绘制，再平滑缩小，保留细线和圆形边缘。
+        side = max(128, size)
+        portrait = QPixmap(side, side)
+        portrait.fill(Qt.transparent)
+        painter = QPainter(portrait)
+        painter.setRenderHint(QPainter.Antialiasing)
+        bounds = QRectF(portrait.rect())
+        clip = QPainterPath()
+        clip.addEllipse(bounds)
+        painter.setClipPath(clip)
+        renderer.render(painter, bounds)
+        painter.end()
+        return portrait.scaled(size, size, Qt.KeepAspectRatio, Qt.SmoothTransformation)
     pm = QPixmap(size, size)
     pm.fill(Qt.transparent)
-    av = str((user or {}).get("avatar") or "")
     if av.startswith("data:image/") and ";base64," in av:
-        try:
-            raw = base64.b64decode(av.split(",", 1)[1])
-            src = QPixmap()
-            if src.loadFromData(QByteArray(raw)):
-                src = src.scaled(size, size, Qt.KeepAspectRatioByExpanding,
-                                 Qt.SmoothTransformation)
-                out = QPixmap(size, size)
-                out.fill(Qt.transparent)
-                p = QPainter(out)
-                p.setRenderHint(QPainter.Antialiasing)
-                path = QPainterPath()
-                path.addEllipse(QRectF(0, 0, size, size))
-                p.setClipPath(path)
-                p.drawPixmap(int((size - src.width()) / 2),
-                             int((size - src.height()) / 2), src)
-                p.end()
-                return out
-        except Exception:
-            pass
+        src = _uploaded_avatar(av)
+        if not src.isNull():
+            # 直接取原图中央的正方形，避免将极窄的上传图等比例放大成巨幅中间图。
+            side = min(src.width(), src.height())
+            source = QRectF((src.width() - side) / 2, (src.height() - side) / 2, side, side)
+            p = QPainter(pm)
+            p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+            path = QPainterPath()
+            path.addEllipse(QRectF(0, 0, size, size))
+            p.setClipPath(path)
+            p.drawPixmap(QRectF(pm.rect()), src, source)
+            p.end()
+            return pm
     # 默认头像：伊卡洛斯（从游戏 mecha-front Sprite 来的）——不再写「星/阳/芽」
     bg = {"default:1": "#153746", "default:2": "#3e3320", "default:3": "#203b36"}.get(av, "#153746")
     p = QPainter(pm)

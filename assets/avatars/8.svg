@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0.3" y2="1">
+      <stop stop-color="#fff0b4"/>
+      <stop offset="1" stop-color="#91f1dc"/>
+    </linearGradient>
+    <linearGradient id="jade" x1="0" y1="0" x2="0.38" y2="1">
+      <stop stop-color="#79ffe1"/>
+      <stop offset="0.48" stop-color="#16bf99"/>
+      <stop offset="1" stop-color="#087975"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0.25" y2="1">
+      <stop stop-color="#fff4ad"/>
+      <stop offset="0.55" stop-color="#ffc152"/>
+      <stop offset="1" stop-color="#e7872e"/>
+    </linearGradient>
+    <linearGradient id="pearl" x1="0" y1="0" x2="0.1" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset="0.66" stop-color="#f1fff9"/>
+      <stop offset="1" stop-color="#a0d1d1"/>
+    </linearGradient>
+    <linearGradient id="locks" x1="0" y1="0" x2="0.1" y2="1">
+      <stop stop-color="#c1ffdc"/>
+      <stop offset="0.48" stop-color="#54e4af"/>
+      <stop offset="1" stop-color="#138f91"/>
+    </linearGradient>
+    <linearGradient id="eyes" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#0e4663"/>
+      <stop offset="0.5" stop-color="#058f7c"/>
+      <stop offset="1" stop-color="#b8ff85"/>
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="64" fill="url(#sky)"/>
+  <g fill="#ffffff">
+    <path d="M53 5L55 10L60 12L55 14L53 19L51 14L46 12L51 10Z"/>
+    <path d="M78 8L79 11L83 12L79 13L78 17L77 13L73 12L77 11Z"/>
+    <path d="M11 72L13 78L18 80L13 82L11 88L9 82L4 80L9 78Z"/>
+    <path d="M117 72L119 78L124 80L119 82L117 88L115 82L110 80L115 78Z"/>
+  </g>
+  <g stroke="#172b48" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round">
+    <path fill="url(#jade)" d="M22 64Q23 35 40 28Q64 15 88 28Q105 35 106 64Q102 83 112 93L103 92L105 104L87 111L64 98L41 111L23 104L25 92L16 93Q26 83 22 64Z"/>
+    <path fill="#145b68" d="M39 112L47 97H81L89 112L78 123Q64 127 50 123Z"/>
+    <path fill="url(#pearl)" d="M28 111L34 101L47 98L57 112L50 123Q38 119 28 111ZM100 111L94 101L81 98L71 112L78 123Q90 119 100 111Z"/>
+    <path fill="url(#gold)" stroke-width="2.4" d="M32 110L36 104L46 102L49 108L38 108L35 113ZM96 110L92 104L82 102L79 108L90 108L93 113Z"/>
+    <path fill="url(#jade)" d="M42 95L64 102L86 95L83 109L64 120L45 109Z"/>
+    <path fill="url(#gold)" d="M64 104L75 111L64 123L53 111Z"/>
+    <path fill="#127e7b" stroke="none" d="M64 108L70 112L64 118L58 112Z"/>
+    <path fill="#baffef" stroke="none" d="M64 108L70 112H58Z"/>
+    <path fill="url(#gold)" d="M36 44Q19 32 31 13Q33 23 42 25L46 17Q49 30 55 33L49 44ZM92 44Q109 32 97 13Q95 23 86 25L82 17Q79 30 73 33L79 44Z"/>
+    <path fill="none" stroke="#fff7cf" stroke-width="3" d="M31 23Q32 29 39 32M97 23Q96 29 89 32"/>
+    <path fill="url(#pearl)" d="M23 69Q13 58 11 38L30 50L34 70ZM105 69Q115 58 117 38L98 50L94 70Z"/>
+    <path fill="url(#gold)" d="M26 72L9 55L24 57L32 66ZM102 72L119 55L104 57L96 66Z"/>
+    <path fill="url(#pearl)" d="M21 62L31 55L37 78L26 87L18 77ZM107 62L97 55L91 78L102 87L110 77Z"/>
+    <path fill="url(#jade)" stroke-width="2.4" d="M26 64L32 71L26 80L21 73ZM102 64L96 71L102 80L107 73Z"/>
+    <path fill="#ffebd8" d="M30 63Q36 35 64 35Q92 35 98 63L95 84Q91 98 64 104Q37 98 33 84Z"/>
+    <path fill="#ffcbb2" stroke="none" d="M34 68Q37 45 64 43Q91 45 94 68Q81 65 72 56Q70 62 65 67Q62 64 59 58Q50 65 34 68Z"/>
+    <path fill="url(#locks)" d="M25 57Q30 33 64 33Q98 33 103 57L99 86L104 87Q102 98 91 98Q94 93 91 83Q95 70 85 59Q79 60 72 53L64 63L56 53Q49 60 43 59Q33 70 37 83Q34 93 37 98Q26 98 24 87L29 86Z"/>
+    <path fill="#dafff2" stroke="none" d="M31 66L36 59L32 78ZM97 66L92 59L96 78ZM50 54L57 46L55 53ZM78 54L71 46L73 53Z"/>
+    <path fill="url(#jade)" d="M23 59L27 42L39 34Q51 21 64 20Q77 21 89 34L101 42L105 59L94 61Q84 50 64 48Q44 50 34 61Z"/>
+    <path fill="url(#pearl)" d="M27 60L27 43L34 33L41 38L57 42L64 50L47 48L36 55ZM101 60L101 43L94 33L87 38L71 42L64 50L81 48L92 55Z"/>
+    <path fill="url(#gold)" stroke-width="2.4" d="M33 42L50 45L36 49ZM95 42L78 45L92 49Z"/>
+    <path fill="url(#gold)" d="M64 16L77 34L64 53L51 34Z"/>
+    <path fill="url(#jade)" stroke-width="2.4" d="M64 24L71 34L64 45L57 34Z"/>
+    <path fill="#d7fff6" stroke="none" d="M64 26L69 34H59Z"/>
+    <path fill="none" stroke="#e3fff8" stroke-width="2.6" d="M45 34L50 31M83 34L78 31"/>
+    <g stroke-width="2.7">
+      <ellipse fill="url(#eyes)" cx="48" cy="73" rx="6.4" ry="8.7"/>
+      <ellipse fill="url(#eyes)" cx="80" cy="73" rx="6.4" ry="8.7"/>
+      <path fill="none" d="M55 69L50 65Q46 63 42 66L38 63M73 69L78 65Q82 63 86 66L90 63"/>
+      <path fill="none" d="M59 87Q64 93 70 86"/>
+    </g>
+    <g fill="#ffffff" stroke="none">
+      <circle cx="46" cy="69" r="2.7"/>
+      <circle cx="78" cy="69" r="2.7"/>
+      <circle cx="51" cy="76" r="1.4"/>
+      <circle cx="83" cy="76" r="1.4"/>
+    </g>
+    <path fill="none" stroke="#ffa492" stroke-width="4" d="M41 85H47M81 85H87"/>
+    <path fill="url(#gold)" stroke-width="2.5" d="M28 80L33 87L28 95L23 87ZM100 80L105 87L100 95L95 87Z"/>
+  </g>
+</svg>

@@ -24,6 +24,7 @@ from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QMessageBox, QPus
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from dspm.auth import hash_password
+from dspm.avatars import PRESETS
 from dspm.config import save_local_config
 from dspm.desktop.api import ApiClient
 from dspm.desktop.app import LoginDialog, MainWindow
@@ -32,6 +33,7 @@ from dspm.desktop.library import LibraryPanel
 from dspm.desktop.theme import apply_theme, asset_path
 from dspm.desktop.widgets import BlueprintCard
 from dspm.server import create_server
+from dspm.store import Store
 
 SAMPLE_NAME = "星海蓝图设计工坊"
 BILI_UID = "999999999999999"
@@ -74,6 +76,14 @@ def check_exe(exe, data_dir):
             if (-not $p.HasExited) { $p.Kill() }
         }
     """, DSPM_SMOKE_EXE=str(exe.resolve(strict=True)), DSPM_SMOKE_DATA=str(data_dir))
+
+
+def check_packaged_avatars(exe):
+    for number in range(4, 9):
+        path = f"avatars/{number}.svg"
+        bundled = exe.parent / "_internal" / "assets" / path
+        require(bundled.is_file() and bundled.stat().st_size
+                and bundled.read_bytes() == asset_path(path).read_bytes(), f"Missing or changed {path}")
 
 
 def check_browser():
@@ -256,6 +266,24 @@ def exercise(window, uid, people, output, shell_links, checks):
         require(profile.uid == uid and profile.active_tab == 0, f"Did not return from {kind} to my profile")
         checks.append(f"{kind}-profile-and-back")
 
+    from PySide6.QtWidgets import QToolButton
+
+    def check_avatars(scroll):
+        portraits = [window.sidebar.avatar_lbl.pixmap().toImage()]
+        for number in range(4, 9):
+            code = f"default:{number}"
+            tile = scroll.widget().findChild(QToolButton, f"avatarPreset{number}")
+            require(tile is not None and tile.text() == PRESETS[code] and not tile.icon().isNull(),
+                    f"Missing preset: {code}")
+            click(tile)
+            require(tile.isChecked() and window.user["avatar"] == window.api.me()["user"]["avatar"] == code,
+                    f"Avatar was not saved: {code}")
+            image = window.sidebar.avatar_lbl.pixmap().toImage()
+            require(not image.isNull() and image not in portraits, f"Missing or duplicate sidebar avatar: {code}")
+            portraits.append(image)
+        checks.append("five-distinct-sidebar-avatars")
+        snapshot("02-avatar-presets")
+
     window.announcement.stop()
     window.resize(1120, 720)
     window.show()
@@ -289,6 +317,7 @@ def exercise(window, uid, people, output, shell_links, checks):
     click(window.sidebar.nav_buttons["settings"])
     settings = check_settings()
     snapshot("02-settings")
+    check_avatars(settings)
     bar = settings.verticalScrollBar()
     bar.setValue(settings.widget().findChild(LibraryPanel).y())
     snapshot("02-settings-local")
@@ -298,6 +327,7 @@ def exercise(window, uid, people, output, shell_links, checks):
     click("我的个人主页")
     ready(profile)
     require(profile.uid == uid and profile.active_tab == 0, "Profile did not return to overview")
+    require(window.api.get(f"/api/users/{uid}")["user"]["avatar"] == "default:8", "Different profile avatar")
     snapshot("03-profile")
     check_connections("following", "profileFollowing", "03-following")
     check_connections("followers", "profileFollowers", "03-followers")
@@ -312,7 +342,9 @@ def exercise(window, uid, people, output, shell_links, checks):
     require(not any("设置" in b.text() for b in profile.scroll.widget().findChildren(QPushButton) if b.isVisible()),
             "Settings must only open from the sidebar")
     click(window.sidebar.nav_buttons["settings"])
-    check_settings()
+    reopened = check_settings()
+    require(reopened.widget().findChild(QToolButton, "avatarPreset8").isChecked(), "Lost avatar selection")
+    snapshot("03-avatar-reopened")
     checks.append("profile-to-settings")
     if shell_links:
         click("打开数据目录")
@@ -415,8 +447,6 @@ def exercise(window, uid, people, output, shell_links, checks):
 
 def exercise_remote(root, output, checks):
     """独立的服务端和客户端目录，原生窗口经 HTTP 登录，无共享 Store。"""
-    from dspm.store import Store
-
     data = root / "service"
     secret = secrets.token_urlsafe()
     db = Store(data / "dspm.db")
@@ -486,7 +516,8 @@ def run_ui(data, args, checks):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        api = ApiClient(f"http://127.0.0.1:{server.server_port}", desktop_token=token)
+        api = ApiClient(f"http://127.0.0.1:{server.server_port}", desktop_token=token,
+                        cookie_path=str(data / "desktop_cookies.txt"))
         uid = api.setup_admin("sample", SAMPLE_NAME, secrets.token_urlsafe())["user"]["id"]
         api.post("/api/account/profile", {"bilibili_uid": BILI_UID, "bio": "在群星间建工厂"})
         store = server.app.store
@@ -507,6 +538,13 @@ def run_ui(data, args, checks):
         server.shutdown()
         server.server_close()
         thread.join()
+
+    # 测试窗口和嵌入服务均已关闭。让打包版重新打开同一临时库，再独立核对测试账号的头像。
+    if args.exe:
+        check_exe(args.exe, data)
+        checks.append("packaged-exe-reopened-avatar-library")
+    require(Store(data / "dspm.db").get_user(uid)["avatar"] == "default:8", "Lost avatar on library reopen")
+    checks.append("persisted-avatar-after-reopen")
 
 
 def main():
@@ -531,6 +569,8 @@ def main():
             os.environ.update(DSPM_DATA=str(root / "data"), DSP_GAME_DIR=str(root / "game"), DSPM_UPDATE_URL="")
             if args.exe:
                 require(app.platformName() == "windows", "Expected native Windows Qt")
+                check_packaged_avatars(args.exe)
+                report["passed"].append("five-packaged-avatars")
                 check_exe(args.exe, root / "packaged")
                 report["passed"].append("packaged-exe")
             run_ui(root / "data", args, report["passed"])

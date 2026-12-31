@@ -63,6 +63,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__, dysonmod, economy, permissions
+from ..avatars import PRESETS
 from ..bpcheck import DYSON_PREFIX, MAX_TEXT_BYTES, PREFIX
 from ..config import load_local_config
 from ..kinds import KIND_EXT, kind_label
@@ -4078,20 +4079,70 @@ class SettingsPage(QWidget):
         disp, bio, buid = (QLineEdit(value) for value in self._profile_values(u))
         photo = QLabel()
         photo.setAccessibleName("当前头像")
-        photo.setPixmap(make_avatar_pixmap(u, 64))
         photo.setFixedSize(64, 64)
+        selected = lbl("", "muted")
+        choices = {}
+
+        def mark_selection(value):
+            for code, tile in choices.items():
+                tile.setChecked(code == value)
+
+        def show_selection():
+            current = self.w.user
+            if not current or current.get("id") != u["id"]:
+                return
+            value = str(current.get("avatar") or "default:1")
+            photo.setPixmap(make_avatar_pixmap(current, 64))
+            title = PRESETS.get(value)
+            if not title:
+                title = f"默认头像 {value[-1]}" if value in ("default:1", "default:2", "default:3") else "自定义头像"
+            selected.setText(f"已选 · {title}")
+            mark_selection(value)
 
         def save_avatar(value):
             if (self.w.user or {}).get("id") == u["id"]:
-                self._save_avatar(value, photo, (disp, bio, buid))
+                # 点击可选按钮会先改变勾选，服务端确认前仍显示原头像。
+                mark_selection(self.w.user.get("avatar"))
+                if self.w.user.get("avatar") != value:
+                    self._save_avatar(value, (disp, bio, buid))
+                    show_selection()
 
         avatars = QHBoxLayout()
         avatars.addWidget(photo)
+        avatars.addWidget(selected)
+        avatars.addStretch(1)
         avatars.addWidget(button("上传头像…", "ghost", lambda: self._pick_avatar(save_avatar)))
         for number in (1, 2, 3):
             avatars.addWidget(button(f"默认头像 {number}", "ghost", lambda n=number: save_avatar(f"default:{n}")))
-        avatars.addStretch(1)
         al.addLayout(avatars)
+
+        gallery = QHBoxLayout()
+        gallery.setSpacing(8)
+        for code, title in PRESETS.items():
+            tile = QToolButton()
+            tile.setObjectName("avatarPreset" + code.split(":")[1])
+            tile.setAccessibleName(f"选择头像 · {title}")
+            tile.setAccessibleDescription("选中后立即保存，不提交其他资料。")
+            tile.setToolTip(f"使用{title}头像，立即保存")
+            tile.setText(title)
+            tile.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            tile.setIcon(QIcon(make_avatar_pixmap({"avatar": code}, 112)))
+            tile.setIconSize(QSize(56, 56))
+            tile.setCheckable(True)
+            tile.setFocusPolicy(Qt.StrongFocus)
+            tile.setCursor(Qt.PointingHandCursor)
+            tile.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            tile.setStyleSheet(
+                "QToolButton { background:#091c24; color:#c6d9df; border:2px solid #203d48;"
+                " border-radius:12px; padding:7px; }"
+                "QToolButton:hover { background:#133740; border-color:#54888e; }"
+                "QToolButton:checked { background:#123f42; border-color:#74d8c7; color:#c4fff0; }"
+                "QToolButton:focus { border-color:#e2fff8; }")
+            tile.clicked.connect(lambda _checked=False, value=code: save_avatar(value))
+            choices[code] = tile
+            gallery.addWidget(tile, 1)
+        al.addLayout(gallery)
+        show_selection()
 
         form = QGridLayout()
         disp.setAccessibleName("昵称")
@@ -4108,7 +4159,14 @@ class SettingsPage(QWidget):
         form.addWidget(buid, 0, 3, 1, 2)
         form.addWidget(lbl("签名", "muted"), 1, 0)
         form.addWidget(bio, 1, 1, 1, 3)
-        form.addWidget(button("保存资料", "ghost", lambda: self._save_profile(disp, bio, buid)), 1, 4)
+
+        def save_profile():
+            if (self.w.user or {}).get("id") != u["id"]:
+                return
+            self._save_profile(disp, bio, buid)
+            show_selection()
+
+        form.addWidget(button("保存资料", "ghost", save_profile), 1, 4)
         form.setColumnStretch(1, 1)
         form.setColumnStretch(3, 1)
         al.addLayout(form)
@@ -4383,15 +4441,20 @@ class SettingsPage(QWidget):
                 field.setCursorPosition(0)
         self.w.statusBar().showMessage("个人资料已保存", 3000)
 
-    def _save_avatar(self, avatar: str, photo: QLabel, fields: tuple[QLineEdit, ...]) -> None:
+    def _save_avatar(self, avatar: str, fields: tuple[QLineEdit, ...]) -> None:
+        uid = self.w.user["id"]
         before = self._profile_values(self.w.user)
         try:
-            saved = self.w.api.post("/api/account/avatar", {"avatar": avatar})["user"]
+            result = self.w.api.post("/api/account/avatar", {"avatar": avatar})
+            saved = result.get("user") if isinstance(result, dict) else None
+            if (self.w.user or {}).get("id") != uid:
+                return
+            if not isinstance(saved, dict) or saved.get("id") != uid or saved.get("avatar") != avatar:
+                raise ApiError("未确认当前账号的头像已保存，请刷新后重试。")
         except ApiError as exc:
-            QMessageBox.warning(self, "换不了头像", exc.message)
+            QMessageBox.warning(self, "换不了头像", literal_text(exc.message))
             return
         self.w.set_user(saved)
-        photo.setPixmap(make_avatar_pixmap(saved, 64))
         # 其他客户端可能已经修改了资料。只更新仍与原值相同的输入。
         for field, old, new in zip(fields, before, self._profile_values(saved)):
             if field.text() == old and old != new:

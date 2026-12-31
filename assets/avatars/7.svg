@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="sea" x1="0" y1="0" x2="0.65" y2="1">
+      <stop stop-color="#92e6ff"/>
+      <stop offset="1" stop-color="#fff0cc"/>
+    </linearGradient>
+    <linearGradient id="enamel" x1="0" y1="0" x2="0.32" y2="1">
+      <stop stop-color="#74eaff"/>
+      <stop offset="0.5" stop-color="#359aff"/>
+      <stop offset="1" stop-color="#3861d5"/>
+    </linearGradient>
+    <linearGradient id="hair" x1="0" y1="0" x2="0.14" y2="1">
+      <stop stop-color="#71d3ff"/>
+      <stop offset="0.55" stop-color="#467ffc"/>
+      <stop offset="1" stop-color="#3f46ae"/>
+    </linearGradient>
+    <linearGradient id="pearl" x1="0" y1="0" x2="0.25" y2="1">
+      <stop stop-color="#ffffff"/>
+      <stop offset="0.65" stop-color="#e9faff"/>
+      <stop offset="1" stop-color="#94bfef"/>
+    </linearGradient>
+    <linearGradient id="iris" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#26377a"/>
+      <stop offset="0.58" stop-color="#346ce9"/>
+      <stop offset="1" stop-color="#53edff"/>
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="64" fill="url(#sea)"/>
+  <g fill="#ffffff">
+    <path d="M24 22L26 29L32 31L26 33L24 40L22 33L16 31L22 29Z"/>
+    <path d="M106 26L107 30L111 32L107 33L106 38L104 33L100 32L104 30Z"/>
+    <circle cx="14" cy="84" r="4"/>
+    <circle cx="112" cy="90" r="2.5"/>
+  </g>
+  <g stroke="#172b48" stroke-width="3.3" stroke-linecap="round" stroke-linejoin="round">
+    <path fill="url(#hair)" d="M28 57Q24 87 18 94Q23 94 27 91L24 103Q37 113 64 113Q92 114 104 103L101 91L110 94Q103 84 101 56Z"/>
+    <path fill="#283f7a" d="M38 110L44 95H84L90 110L80 123Q64 127 48 123Z"/>
+    <path fill="url(#pearl)" d="M28 111L31 105Q34 99 46 99L58 112L53 123Q38 120 28 111Z"/>
+    <path fill="url(#pearl)" d="M100 111L97 105Q94 99 82 99L70 112L75 123Q90 120 100 111Z"/>
+    <path fill="url(#enamel)" d="M33 107L41 105L46 114L38 112ZM95 107L87 105L82 114L90 112Z" stroke-width="2.2"/>
+    <path fill="url(#pearl)" d="M44 97Q64 103 84 97L81 108L64 116L47 108Z"/>
+    <path fill="#60edff" d="M64 106L72 112L64 121L56 112Z"/>
+    <path fill="#fff" stroke="none" d="M64 108L69 112L61 113Z"/>
+    <path fill="url(#enamel)" d="M31 47Q16 49 8 40Q5 57 24 70L36 64ZM97 47Q112 49 120 40Q123 57 104 70L92 64Z"/>
+    <path fill="#abf6ff" stroke="none" d="M12 47L24 52L22 58ZM116 47L104 52L106 58Z"/>
+    <path fill="url(#pearl)" d="M22 57L34 57L35 88L26 92L18 82L17 67ZM106 57L94 57L93 88L102 92L110 82L111 67Z"/>
+    <circle fill="#3ca4fb" cx="26" cy="74" r="7" stroke-width="2.5"/>
+    <circle fill="#3ca4fb" cx="102" cy="74" r="7" stroke-width="2.5"/>
+    <path stroke="#d4fbff" stroke-width="3" d="M25 72V76M103 72V76"/>
+    <path fill="#ffebdc" d="M30 66Q32 40 64 40Q96 40 98 66L96 81Q93 98 64 104Q35 98 32 81Z"/>
+    <path fill="#ffcbb7" stroke="none" d="M34 71Q37 47 65 46Q90 47 95 68L85 59L78 63L70 58L57 65L58 59Q48 68 34 71Z"/>
+    <path fill="url(#hair)" d="M26 66Q23 35 63 32Q106 32 102 66L96 95Q89 89 90 73Q91 65 84 57Q84 62 87 67Q75 65 70 55Q68 62 57 66L60 56Q55 64 42 65L44 59Q37 65 38 76Q38 89 32 95Z"/>
+    <path fill="#95eeff" stroke="none" d="M32 64L35 61L33 79ZM93 61L96 64L95 79ZM49 57L56 51L52 58ZM67 50L65 56L62 57L64 51Z"/>
+    <path fill="url(#enamel)" d="M60 24Q60 20 57 19Q48 17 46 8Q57 6 64 14Q71 6 82 8Q80 17 71 19Q68 20 68 24Z"/>
+    <path fill="url(#enamel)" d="M22 60Q21 37 39 26Q49 20 64 20Q79 20 89 26Q107 37 106 60L94 58Q64 39 34 58Z"/>
+    <path fill="url(#pearl)" d="M22 54Q33 55 47 46Q64 36 81 46Q95 55 106 54L105 62L98 64Q82 51 64 51Q46 51 30 64L23 62Z"/>
+    <path fill="none" stroke="#c9fbff" stroke-width="4" d="M42 32Q49 27 58 27"/>
+    <path fill="none" stroke="#ffffff" stroke-width="3" d="M36 37L35 38M85 31L89 34"/>
+    <path fill="none" stroke-width="5" d="M37 45V46M91 45V46"/>
+    <path fill="none" stroke-width="2.5" d="M59 36Q64 41 69 36"/>
+    <g stroke-width="2.6">
+      <ellipse fill="url(#iris)" cx="48" cy="74" rx="6.5" ry="8.7"/>
+      <ellipse fill="url(#iris)" cx="80" cy="74" rx="6.5" ry="8.7"/>
+      <path fill="none" d="M55 71Q50 62 42 68L39 66M73 71Q78 62 86 68L89 66"/>
+    </g>
+    <g fill="#ffffff" stroke="none">
+      <circle cx="46" cy="70" r="2.7"/>
+      <circle cx="78" cy="70" r="2.7"/>
+      <circle cx="51" cy="77" r="1.4"/>
+      <circle cx="83" cy="77" r="1.4"/>
+    </g>
+    <path fill="none" stroke="#ffa4a1" stroke-width="4" d="M40 85H47M81 85H88"/>
+    <path fill="#ec7687" stroke-width="2.6" d="M57 86Q64 88 71 86Q70 95 64 95Q58 95 57 86Z"/>
+    <path fill="#ffb9ad" stroke="none" d="M60 91Q64 89 68 91Q64 96 60 91Z"/>
+  </g>
+</svg>

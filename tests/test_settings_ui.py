@@ -16,7 +16,7 @@ try:
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import (
-        QApplication, QFileDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QTabWidget,
+        QApplication, QFileDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea, QTabWidget, QToolButton,
     )
 except ImportError:
     QApplication = None
@@ -276,6 +276,70 @@ class SettingsUiTest(unittest.TestCase):
             self.click("保存资料")  # 已无改动，不能重复提交。
         self.assertEqual([c.args for c in self.api.post.call_args_list], [
             ("/api/account/avatar", {"avatar": "default:2"}), ("/api/account/profile", {"bio": "签名草稿"})])
+
+    def test_avatar_presets_show_current_choice_and_preserve_drafts(self):
+        from dspm.avatars import PRESETS
+
+        self.win.set_user(dict(self.win.user, avatar="default:5"))
+        self.open_settings()
+        self.assertEqual(self.page.findChild(QScrollArea).horizontalScrollBar().maximum(), 0)
+        choices = [self.page.findChild(QToolButton, f"avatarPreset{i}") for i in range(4, 9)]
+        self.assertEqual([tile.text() for tile in choices], list(PRESETS.values()))
+        for tile in choices:
+            self.assertTrue(tile.isVisible() and not tile.icon().isNull())
+            self.assertIn(tile.text(), tile.accessibleName())
+        self.assertEqual([tile.text() for tile in choices if tile.isChecked()], ["史蒂夫机甲"])
+        choices[1].click()
+        self.api.post.assert_not_called()
+        self.field("昵称").setText("新昵称")
+        self.field("签名").setText("尚未提交")
+        self.field("手动指定蓝图目录").setText("路径草稿")
+        self.api.post.return_value = {"user": dict(self.win.user, avatar="default:8")}
+        QTest.keyClick(choices[4], Qt.Key_Space)
+        self.wait_ready()
+        self.api.post.assert_called_once_with("/api/account/avatar", {"avatar": "default:8"})
+        self.assertEqual([tile.text() for tile in choices if tile.isChecked()], ["龙娘机甲"])
+        self.assertIn("已选 · 龙娘机甲", [w.text() for w in self.page.findChildren(QLabel)])
+        self.assertEqual(self.field("昵称").text(), "新昵称")
+        self.assertEqual(self.field("签名").text(), "尚未提交")
+        self.assertEqual(self.field("手动指定蓝图目录").text(), "路径草稿")
+        self.api.post.return_value = {"user": dict(self.win.user, avatar="default:3")}
+        self.click("默认头像 3")
+        self.assertFalse(any(tile.isChecked() for tile in choices))
+        self.assertIn("上传头像…", self.actions())
+
+    def test_avatar_response_after_logout_is_ignored(self):
+        self.open_settings()
+        original = self.win.user
+
+        def expired(*_):
+            self.win.user = None
+            return {"user": dict(original, avatar="default:8")}
+
+        self.api.post.side_effect = expired
+        self.page.findChild(QToolButton, "avatarPreset8").click()
+        self.assertIsNone(self.win.user)
+        self.win.user = original
+
+    def test_avatar_rejection_and_unconfirmed_response_keep_original_selection(self):
+        from dspm.desktop.api import ApiError
+
+        self.win.set_user(dict(self.win.user, avatar="default:4"))
+        self.open_settings()
+        self.api.post.side_effect = [ApiError("服务器不支持该头像", 400),
+                                     {"user": dict(self.win.user, id=9, avatar="default:6")}]
+        original = self.page.findChild(QToolButton, "avatarPreset4")
+        other = self.page.findChild(QToolButton, "avatarPreset6")
+        for _ in range(2):
+            QTest.mouseClick(other, Qt.LeftButton)
+            self.wait_ready()
+            self.assertTrue(original.isChecked())
+            self.assertFalse(other.isChecked())
+            self.assertEqual(self.win.user["avatar"], "default:4")
+        self.assertEqual(self.warning.call_count, 2)
+        self.win.set_user({"id": 9, "level": 6})
+        self.open_settings()
+        self.assertIsNone(self.page.findChild(QToolButton, "avatarPreset4"))
 
     def test_reading_sync_report_does_not_repeat_sync(self):
         self.open_settings()

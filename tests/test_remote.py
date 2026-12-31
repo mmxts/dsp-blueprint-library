@@ -147,10 +147,12 @@ class RemoteHttpTest(unittest.TestCase):
         member.login("reader", "test-reader-pass")
         self._denied(403, member.get, "/api/admin/users")
         fp, original = original_sample()
-        body = {"text": original.decode(), "price": 0, "title": "远程投稿"}
+        body = {"category": "工厂", "text": original.decode(), "price": 0, "title": "远程投稿"}
         self._denied(403, member.post, "/api/blueprints", body)
         self.assertFalse(list((self.data / "uploads").iterdir()))
         self.api.post(f"/api/admin/users/{account['id']}/upload", {"can_upload": True})
+        self.assertIn("工厂", member.get("/api/submission-categories")["categories"])
+        self._denied(400, member.post, "/api/blueprints", {"text": original.decode()})
         bp = member.post("/api/blueprints", body)["blueprint"]
         self.assertEqual(bp["uploader_id"], account["id"])
         self.assertEqual((self.data / "uploads" / (fp + ".txt")).read_bytes(), original)

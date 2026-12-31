@@ -74,7 +74,7 @@ class CatalogDataTest(unittest.TestCase):
 
     def test_zero_price_and_non_manufacturing_survive_partial_edits(self):
         text = (Path(__file__).parent / "fixtures" / "blueprint1.txt").read_text(encoding="utf-8")
-        body = {"text": text, "price": 0, "tags": "测试,非制造型蓝图"}
+        body = {"category": "工厂", "text": text, "price": 0, "tags": "测试,非制造型蓝图"}
         bp = server.api_upload(self.app, {"user": self.user, "body": body})["blueprint"]
         self.assertEqual(bp["price"], 0)
         for price in (1, 0):

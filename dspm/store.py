@@ -66,9 +66,11 @@ CREATE TABLE IF NOT EXISTS users (
     member_until  INTEGER NOT NULL DEFAULT 0,
     member_plan   TEXT NOT NULL DEFAULT '',
     sponsor_since INTEGER NOT NULL DEFAULT 0,
+    sponsor_listed INTEGER NOT NULL DEFAULT 1 CHECK(sponsor_listed IN (0,1)),
     author_points INTEGER NOT NULL DEFAULT 0,
     author_exp    INTEGER NOT NULL DEFAULT 0,
     bio           TEXT NOT NULL DEFAULT '',
+    following_hidden INTEGER NOT NULL DEFAULT 0 CHECK(following_hidden IN (0,1)),
     bilibili_uid  TEXT NOT NULL DEFAULT '',
     equipped      TEXT NOT NULL DEFAULT '{}',
     created_at    INTEGER NOT NULL
@@ -418,9 +420,11 @@ class Store:
             ("member_until", "INTEGER NOT NULL DEFAULT 0"),
             ("member_plan", "TEXT NOT NULL DEFAULT ''"),
             ("sponsor_since", "INTEGER NOT NULL DEFAULT 0"),
+            ("sponsor_listed", "INTEGER NOT NULL DEFAULT 1 CHECK(sponsor_listed IN (0,1))"),
             ("author_points", "INTEGER NOT NULL DEFAULT 0"),
             ("author_exp", "INTEGER NOT NULL DEFAULT 0"),
             ("bio", "TEXT NOT NULL DEFAULT ''"),
+            ("following_hidden", "INTEGER NOT NULL DEFAULT 0 CHECK(following_hidden IN (0,1))"),
             ("bilibili_uid", "TEXT NOT NULL DEFAULT ''"),
             ("equipped", "TEXT NOT NULL DEFAULT '{}'"),
         ):
@@ -1014,6 +1018,23 @@ class Store:
                 " GROUP BY category ORDER BY n DESC, category"
             ).fetchall()
         return [dict(r) for r in rows]
+
+    def submission_categories(self) -> list[str]:
+        """投稿共用已发布蓝图的分类树，保留能单独筛选的中间目录。"""
+        from .kinds import DEFAULT_CATEGORIES, selectable_category
+
+        with self.conn() as c:
+            rows = c.execute("SELECT DISTINCT category_path, category FROM blueprints"
+                             " WHERE status='published'").fetchall()
+        paths = set()
+        for row in rows:
+            path = _category_path(row["category_path"], row["category"])
+            if selectable_category(path):
+                paths.add(path)
+                while "/" in path:
+                    path = path.rsplit("/", 1)[0]
+                    paths.add(path)
+        return [*DEFAULT_CATEGORIES, *sorted(paths.difference(DEFAULT_CATEGORIES))]
 
     def facets(self, *, kind: str = "", q: str = "") -> dict:
         """分类 / 版本 的筛选框数据（含每项数量）。
@@ -1633,6 +1654,7 @@ class Store:
         return {"points": int(u.get("points") or 0),
                 "sponsor_active": int(u.get("sponsor_since") or 0) > 0,
                 "sponsor_since": int(u.get("sponsor_since") or 0),
+                "sponsor_listed": u["sponsor_listed"] == 1,
                 "author_points": int(u.get("author_points") or 0),
                 "author_exp": int(u.get("author_exp") or 0),
                 "author_level": economy.author_level(int(u.get("author_exp") or 0)),
@@ -1802,8 +1824,19 @@ class Store:
                 c.execute("UPDATE users SET sponsor_since=0 WHERE id=?", (user_id,))
         return self.get_user(user_id) or {}
 
+    def set_sponsor_listing(self, user_id: int, listed: bool) -> None:
+        """只修改公开名单偏好，取消、重新授予赞助者称号都保留本人的选择。"""
+        if type(listed) is not bool:
+            raise StoreError("请选择是否公开。")
+        with self.conn() as c:
+            changed = c.execute(
+                "UPDATE users SET sponsor_listed=? WHERE id=? AND sponsor_since>0 AND level BETWEEN 1 AND 5",
+                (int(listed), user_id))
+            if not changed.rowcount:
+                raise StoreError("仅星冕赞助者本人可修改名单显示设置。")
+
     def list_sponsors(self, q: str = "") -> list[dict]:
-        sql = f"SELECT {_PROFILE_COLUMNS} FROM users u WHERE sponsor_since>0"
+        sql = f"SELECT {_PROFILE_COLUMNS} FROM users u WHERE sponsor_since>0 AND sponsor_listed=1"
         args: list[Any] = []
         if q:
             like = f"%{q}%"
@@ -1894,24 +1927,41 @@ class Store:
     def follow_counts(self, user_id: int) -> dict:
         with self.conn() as c:
             return {
-                "followers": c.execute("SELECT COUNT(*) FROM follows WHERE followed_id=?",
+                "followers": c.execute("SELECT COUNT(*) FROM follows f JOIN users u ON u.id=f.follower_id"
+                                       " WHERE f.followed_id=? AND u.following_hidden=0",
                                        (user_id,)).fetchone()[0],
                 "following": c.execute("SELECT COUNT(*) FROM follows WHERE follower_id=?",
                                        (user_id,)).fetchone()[0],
             }
 
-    def list_following(self, user_id: int) -> list[dict]:
+    def set_following_hidden(self, user_id: int, hidden: bool) -> None:
         with self.conn() as c:
-            return [dict(r) for r in c.execute(
+            if not c.execute("UPDATE users SET following_hidden=? WHERE id=? AND level BETWEEN 1 AND 5",
+                             (int(hidden), user_id)).rowcount:
+                raise StoreError("当前账号不能修改关注列表。")
+
+    def following_view(self, user_id: int) -> tuple[bool, list[dict]]:
+        """在同一快照内读取可见性和名单。隐藏不改变关注关系。"""
+        with self.conn() as c:
+            c.execute("BEGIN")
+            row = c.execute("SELECT following_hidden FROM users WHERE id=?", (user_id,)).fetchone()
+            if not row:
+                raise StoreError("没有这个用户。")
+            if row[0]:
+                return True, []
+            return False, [dict(r) for r in c.execute(
                 f"SELECT {_PROFILE_COLUMNS} FROM follows f JOIN users u ON u.id=f.followed_id"
                 " WHERE f.follower_id=? ORDER BY f.created_at DESC, u.id",
                 (user_id,)).fetchall()]
+
+    def list_following(self, user_id: int) -> list[dict]:
+        return self.following_view(user_id)[1]
 
     def list_followers(self, user_id: int) -> list[dict]:
         with self.conn() as c:
             return [dict(r) for r in c.execute(
                 f"SELECT {_PROFILE_COLUMNS} FROM follows f JOIN users u ON u.id=f.follower_id"
-                " WHERE f.followed_id=? ORDER BY f.created_at DESC, u.id",
+                " WHERE f.followed_id=? AND u.following_hidden=0 ORDER BY f.created_at DESC, u.id",
                 (user_id,)).fetchall()]
 
     def profile_stats(self, user_id: int) -> dict:

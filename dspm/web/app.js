@@ -417,7 +417,8 @@ async function renderDetail(id) {
 async function renderSubmit() {
   renderChrome('submit');
   if (!state.user) { loginPrompt('投稿要先登录'); return; }
-  const cats = ['未分类', '工厂', '超市', '戴森球', '黑盒', '蓝图制作组件', '蓝图测试工具', '其他'];
+  const {categories} = await api('/api/submission-categories');
+  if (parseHash().name !== 'submit') return;
   app.innerHTML = `
     <div class="page-head">
       <h1>投稿</h1>
@@ -439,9 +440,12 @@ async function renderSubmit() {
           <input type="text" id="title" maxlength="100" placeholder="不填就用蓝图里自带的名称">
         </div>
         <div class="field">
-          <label>分类</label>
-          <input type="text" id="category" list="catlist" maxlength="20" placeholder="未分类">
-          <datalist id="catlist">${cats.map(c => `<option value="${esc(c)}">`).join('')}</datalist>
+          <label for="category">蓝图分类（必选）</label>
+          <select id="category" required>
+            <option value="">请选择蓝图分类</option>
+            ${categories.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('')}
+          </select>
+          <div class="hint">请严格考虑蓝图分类，任何人都有权对蓝图分类是否错误提出异议（分类错误可能导致蓝图进入裁决庭）。</div>
         </div>
       </div>
       <div class="field">
@@ -477,10 +481,12 @@ async function renderSubmit() {
     const msg = document.getElementById('upload-msg');
     const btn = document.getElementById('upload-btn');
     msg.hidden = true;
+    const path = document.getElementById('category').value;
     const body = {
       text: document.getElementById('text').value,
       title: document.getElementById('title').value.trim(),
-      category: document.getElementById('category').value.trim(),
+      category: path.split('/')[0],
+      category_path: path,
       tags: document.getElementById('tags').value.trim(),
       description: document.getElementById('description').value.trim(),
     };

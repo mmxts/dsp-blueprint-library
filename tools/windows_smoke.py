@@ -239,6 +239,25 @@ def exercise(window, uid, people, output, shell_links, checks):
 
         links = check_list()
         snapshot(screenshot)
+        if kind == "following":
+            for hide in (True, False):
+                toggle = page.findChild(QPushButton, "followingVisibility")
+                click(toggle)
+                deadline = time.monotonic() + 12
+                target_text = "显示关注列表" if hide else "隐藏关注列表"
+                while not (toggle.isVisible() and toggle.text() == target_text):
+                    require(time.monotonic() < deadline and not dialogs, "Following privacy change timed out")
+                    QApplication.processEvents()
+                    time.sleep(0.01)
+                ready(page)
+                view = window.api.get(f"/api/users/{uid}/following")
+                require(view["hidden"] == hide and bool(view["users"]) != hide, "List visibility mismatch")
+                if hide:
+                    require(not page.scroll.widget().findChildren(QPushButton), "Hidden list exposes profiles")
+                    snapshot("03-following-hidden")
+                else:
+                    links = check_list()
+            checks.append("restore-following-visibility")
         for name, peer in expected.items():
             target = next((link for link in links if name in link.accessibleName()), None)
             require(target is not None, f"Missing profile link for {name}")
@@ -328,6 +347,17 @@ def exercise(window, uid, people, output, shell_links, checks):
     require(personal.recording.isChecked(), "History disabled for new account")
     snapshot("05-history")
 
+    from PySide6.QtCore import QPoint
+    from PySide6.QtWidgets import QCheckBox, QComboBox
+
+    click(window.sidebar.nav_buttons["submit"])
+    ready(window.submit_page)
+    category = window.submit_page.findChild(QComboBox, "submitCategory")
+    require(category is not None and not category.currentData() and category.findData("工厂") >= 0,
+            "Submission category must start unselected")
+    reach(category)
+    snapshot("05-category")
+
     store = window.backend.store
     for index, title in enumerate(("光帆轨道--42", "星环一期", "极轨双环--86"), 10):
         store.insert_blueprint({"fingerprint": f"{index:064x}", "kind": "dyson_sphere", "title": title,
@@ -397,6 +427,18 @@ def exercise(window, uid, people, output, shell_links, checks):
     require(action is not None and store.get_user(uid)["points"] == 1000, "Preview charged points")
     reach(action)
     snapshot("08-shop")
+    listed = page.findChild(QCheckBox, "sponsorListed")
+    require(listed is not None and listed.isChecked(), "Sponsor visibility control missing")
+    for shown in (False, True):
+        reach(listed)
+        QTest.mouseClick(listed, Qt.LeftButton, pos=QPoint(8, listed.height() // 2))
+        wallet = window.api.get("/api/me/wallet")
+        require(wallet["sponsor_active"] and wallet["sponsor_listed"] == shown, "Sponsor status changed")
+        sponsors = window.api.get("/api/sponsors")["sponsors"]
+        require(any(s["id"] == uid for s in sponsors) == shown, "Sponsor list mismatch")
+        if not shown:
+            snapshot("08-sponsor-privacy")
+    checks.append("sponsor-privacy-restored")
     for code in ("frame_orbit", "border_gold", "effect_aurora", "title_traveler"):
         window.api.post("/api/shop/buy", {"code": code})
         window.api.post("/api/shop/equip", {"code": code})

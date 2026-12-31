@@ -5,6 +5,7 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
+from ..permissions import level_of
 from .navigation import restore_after_layout
 from .tasks import LatestRequest
 from .widgets import (ElidedLabel, button, lbl, link_button, make_avatar_pixmap, set_scroll_content,
@@ -34,6 +35,11 @@ class ConnectionsPage(QWidget):
         heading.addWidget(self.title)
         heading.addWidget(self.count)
         heading.addStretch()
+        self.visibility = button("", "ghost", self._toggle_visibility)
+        self._hidden = False
+        self.visibility.setObjectName("followingVisibility")
+        self.visibility.hide()
+        heading.addWidget(self.visibility)
         layout.addLayout(heading)
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
@@ -46,6 +52,8 @@ class ConnectionsPage(QWidget):
         self.back_button.setText("← 返回我的主页")
         self.title.clear()
         self.count.clear()
+        self.visibility.hide()
+        self._hidden = False
         set_scroll_content(self.scroll, QWidget())
 
     def load(self, kind: str, origin=None):
@@ -59,10 +67,27 @@ class ConnectionsPage(QWidget):
             return
         self.title.setText(self.TITLES[self.kind])
         self.count.hide()
+        self.visibility.hide()
         self._message("正在加载…")
         api = self.w.api
         path = f"/api/users/{self.w.user['id']}/{self.kind}"
-        self.request.start(lambda: api.get(path).get("users") or [])
+        self.request.start(lambda: api.get(path))
+
+    def _toggle_visibility(self):
+        from .tasks import run_operation
+
+        if self.kind != "following" or level_of(self.w.user) == 6 or not self.visibility.isVisible():
+            return
+        api = self.w.api
+        uid = self.w.user["id"]
+        body = {"expected_user_id": uid, "hidden": not self._hidden}
+        self.visibility.hide()
+        self.count.hide()
+        # 写入可能已经成功但响应丢失。重新查询前不保留旧名单。
+        self._message("请重新加载以确认关注列表的显示状态。", retry=True)
+        run_operation(self.w, "关注列表", "正在保存显示设置…",
+                      lambda _: api.post("/api/me/following-visibility", body),
+                      lambda _: self.refresh())
 
     def _message(self, text, retry=False):
         host = QWidget()
@@ -79,7 +104,18 @@ class ConnectionsPage(QWidget):
     def _failed(self, message):
         self._message(message, retry=True)
 
-    def _render(self, users):
+    def _render(self, result):
+        if self.kind == "following" and type(result.get("hidden")) is bool:
+            self._hidden = result["hidden"]
+            self.visibility.setText("显示关注列表" if self._hidden else "隐藏关注列表")
+            self.visibility.setToolTip("显示后，关注列表和对应的粉丝记录将恢复公开。"
+                                       if self._hidden else "同时隐藏你在对方粉丝列表中的记录，不会取消关注。")
+            self.visibility.setVisible(level_of(self.w.user) != 6)
+            if self._hidden:
+                self._origin = None
+                self._message("关注列表已隐藏，关注关系仍保留。显示后，关注列表和对应的粉丝记录将恢复公开。")
+                return
+        users = result.get("users") or []
         self.count.setText(f"{len(users)} 人")
         self.count.show()
         origin, self._origin = self._origin, None

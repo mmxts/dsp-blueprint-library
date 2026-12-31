@@ -84,7 +84,7 @@ class FeatureV03Test(unittest.TestCase):
 
     def _upload(self, i: int) -> int:
         s, j = self.cl.call("POST", "/api/blueprints", {
-            "text": self.texts[i], "kind": "factory", "title": f"v03测试-{i}"})
+            "category": "工厂", "text": self.texts[i], "kind": "factory", "title": f"v03测试-{i}"})
         self.assertEqual(s, 200, j)
         return j["blueprint"]["id"]
 

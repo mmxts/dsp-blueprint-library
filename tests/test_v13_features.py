@@ -65,7 +65,7 @@ class FeatureV13Test(unittest.TestCase):
     def test_01_factory_inputs_and_upload_filters(self):
         text = (FIX / "blueprint1.txt").read_text(encoding="utf-8")
         s, j = self.admin.call("POST", "/api/blueprints", {
-            "text": text, "kind": "factory", "title": "v13 输入物料测试",
+            "category": "工厂", "text": text, "kind": "factory", "title": "v13 输入物料测试",
             "price": 1, "final_product": "铁块", "per_minute": 120,
             "tags": "黑盒, 新手",
             "inputs": [{"product": "铁矿", "per_minute": 60},
@@ -100,7 +100,7 @@ class FeatureV13Test(unittest.TestCase):
         # 戴森球：不带 final_product / per_minute 也能过
         dyson = (FIX / "blueprint_dyson.txt").read_text(encoding="utf-8")
         s, j = self.admin.call("POST", "/api/blueprints", {
-            "text": dyson, "kind": "dyson_sphere", "title": "v13 戴森球不用产物"})
+            "category": "戴森球", "text": dyson, "kind": "dyson_sphere", "title": "v13 戴森球不用产物"})
         self.assertEqual(s, 200, j)
         self.assertEqual(j["blueprint"]["final_product"], "")
         self.assertEqual(j["blueprint"]["per_minute"], 0.0)
@@ -109,7 +109,7 @@ class FeatureV13Test(unittest.TestCase):
         # 机甲：只有文件 content_base64，不带 final_product / per_minute
         mecha = base64.b64encode((FIX / "blueprint_mecha.mecha").read_bytes()).decode("ascii")
         s, j = self.admin.call("POST", "/api/blueprints", {
-            "kind": "mecha", "title": "v13 机甲不用产物", "content_base64": mecha})
+            "category": "机甲", "kind": "mecha", "title": "v13 机甲不用产物", "content_base64": mecha})
         self.assertEqual(s, 200, j)
         self.assertEqual(j["blueprint"]["final_product"], "")
         self.assertEqual(j["blueprint"]["per_minute"], 0.0)

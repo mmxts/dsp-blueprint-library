@@ -79,7 +79,7 @@ class LocalApiTest(unittest.TestCase):
 
         # 上传 + 订阅 → 同步到 path.txt 指定的目录
         text = FIXTURE.read_text(encoding="utf-8")
-        s, j = c.call("POST", "/api/blueprints", {"text": text, "title": "测试图"})
+        s, j = c.call("POST", "/api/blueprints", {"category": "工厂", "text": text, "title": "测试图"})
         self.assertEqual(s, 200, j)
         bid = j["blueprint"]["id"]
         s, j = u.call("POST", f"/api/blueprints/{bid}/subscribe", {})

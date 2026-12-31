@@ -71,7 +71,7 @@ class FeatureV04Test(unittest.TestCase):
         assert s == 200, j
         s, j = cls.admin.call("POST", "/api/blueprints", {
             "text": (FIXTURES / "blueprint1.txt").read_text(encoding="utf-8"),
-            "kind": "factory", "title": "v04测试蓝图"})
+            "category": "工厂", "kind": "factory", "title": "v04测试蓝图"})
         assert s == 200, j
         cls.bp_id = j["blueprint"]["id"]
         cls.seq = 0

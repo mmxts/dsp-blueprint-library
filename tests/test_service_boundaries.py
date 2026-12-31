@@ -36,7 +36,7 @@ class HttpBoundaryTest(unittest.TestCase):
         self.assertTrue(desktop.me()["needs_setup"])
         desktop.setup_admin("admin", "管理员", "temporary")
         _, sample = original_sample()
-        blueprint = desktop.post("/api/blueprints", {"text": sample.decode()})["blueprint"]
+        blueprint = desktop.post("/api/blueprints", {"category": "工厂", "text": sample.decode()})["blueprint"]
         path = f"/api/blueprints/{blueprint['id']}/download"
         self.assertEqual(desktop.get_raw(path), sample)
         invite = desktop.post("/api/admin/invites")["code"]
@@ -181,7 +181,7 @@ class AccountBoundaryTest(unittest.TestCase):
         bid = self.db.insert_blueprint({"fingerprint": fp, "title": "仅内部可见", "author_id": self.owner})
         self.db.set_subscription(self.reader, bid, True)
         self.db.update_blueprint(bid, status="hidden")
-        self.req["body"] = {"text": sample.decode()}
+        self.req["body"] = {"category": "工厂", "text": sample.decode()}
         with self.assertRaises(server.ApiError) as exc:
             server.api_upload(self.app, self.req)
         self.assertEqual(exc.exception.status, 409)

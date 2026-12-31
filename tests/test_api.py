@@ -158,7 +158,7 @@ class ApiFlowTest(unittest.TestCase):
         self.assertEqual(s, 401)
 
         # 坏文本被挡
-        s, j = self.author.call("POST", "/api/blueprints", {"text": "not a blueprint"})
+        s, j = self.author.call("POST", "/api/blueprints", {"category": "工厂", "text": "not a blueprint"})
         self.assertEqual(s, 400)
         self.assertIn("BLUEPRINT", j["error"])
 
@@ -176,7 +176,7 @@ class ApiFlowTest(unittest.TestCase):
         ApiFlowTest.bp1 = bp["id"]
 
         # 同内容改名重传 → 409，带已有 id
-        s, j = self.reader.call("POST", "/api/blueprints", {"text": self.texts[0], "title": "换个名字"})
+        s, j = self.reader.call("POST", "/api/blueprints", {"category": "工厂", "text": self.texts[0], "title": "换个名字"})
         self.assertEqual(s, 409)
         self.assertTrue(j.get("duplicate"))
         self.assertEqual(j["blueprint_id"], bp["id"])
@@ -312,11 +312,11 @@ class ApiFlowTest(unittest.TestCase):
         mecha_bytes = (FIXTURES / "blueprint_mecha.mecha").read_bytes()
 
         # 戴森球文本当工厂交 → 挡
-        s, j = self.author.call("POST", "/api/blueprints", {"text": dyson_text})
+        s, j = self.author.call("POST", "/api/blueprints", {"category": "工厂", "text": dyson_text})
         self.assertEqual(s, 400)
 
         s, j = self.author.call("POST", "/api/blueprints", {
-            "text": dyson_text, "kind": "dyson_sphere", "title": "戴森球-450节点"})
+            "category": "戴森球", "text": dyson_text, "kind": "dyson_sphere", "title": "戴森球-450节点"})
         self.assertEqual(s, 200, j)
         d = j["blueprint"]
         self.assertEqual(d["kind"], "dyson_sphere")
@@ -325,7 +325,7 @@ class ApiFlowTest(unittest.TestCase):
         ApiFlowTest.bp_dyson = d["id"]
 
         s, j = self.author.call("POST", "/api/blueprints", {
-            "kind": "mecha", "file_name": "Giant Sword.mecha",
+            "category": "机甲", "kind": "mecha", "file_name": "Giant Sword.mecha",
             "content_base64": base64.b64encode(mecha_bytes).decode(), "title": "大剑机甲"})
         self.assertEqual(s, 200, j)
         m = j["blueprint"]
@@ -344,7 +344,7 @@ class ApiFlowTest(unittest.TestCase):
 
         # 机甲给错内容 → 挡
         s, j = self.author.call("POST", "/api/blueprints", {
-            "kind": "mecha", "file_name": "x.mecha",
+            "category": "机甲", "kind": "mecha", "file_name": "x.mecha",
             "content_base64": base64.b64encode(b"nope").decode()})
         self.assertEqual(s, 400)
 

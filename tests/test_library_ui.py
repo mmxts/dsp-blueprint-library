@@ -233,7 +233,7 @@ def _exercise(root):
         if len(opened) == 1:
             win.set_user(win.api.setup_admin("owner", "管理员", "secret1")["user"])
             win.set_unit_pref("sec")
-            win.api.post("/api/blueprints", {"text": fixture, "title": "备份时版本"})
+            win.api.post("/api/blueprints", {"category": "工厂", "text": fixture, "title": "备份时版本"})
             click(panel, "完整备份…")
         elif len(opened) == 2:
             assert win.data_dir == restored and win.user is None and not win.needs_setup

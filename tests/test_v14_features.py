@@ -85,7 +85,7 @@ class FeatureV14Test(unittest.TestCase):
 
         text = (FIX / "blueprint1.txt").read_text(encoding="utf-8")
         s, j = self.admin.call("POST", "/api/blueprints", {
-            "text": text, "kind": "factory", "title": "v14 非制造型测试",
+            "category": "工厂", "text": text, "kind": "factory", "title": "v14 非制造型测试",
             "tags": "非制造型蓝图", "final_product": "", "per_minute": 0,
             "inputs": []})
         self.assertEqual(s, 200, j)
@@ -101,7 +101,7 @@ class FeatureV14Test(unittest.TestCase):
     def test_03_mark_normal_blueprint_as_nonmanufacturing_on_edit(self):
         text = (FIX / "blueprint2.txt").read_text(encoding="utf-8")
         s, j = self.admin.call("POST", "/api/blueprints", {
-            "text": text, "kind": "factory", "title": "v14 从制造改非制造",
+            "category": "工厂", "text": text, "kind": "factory", "title": "v14 从制造改非制造",
             "final_product": "铁块", "per_minute": 120,
             "inputs": [{"product": "铁矿", "per_minute": 60}]})
         self.assertEqual(s, 200, j)
@@ -118,7 +118,7 @@ class FeatureV14Test(unittest.TestCase):
     def test_04_multiple_outputs_filter_edit(self):
         text = (FIX / "blueprint3.txt").read_text(encoding="utf-8")
         s, j = self.admin.call("POST", "/api/blueprints", {
-            "text": text, "kind": "factory", "title": "v14 多产物测试",
+            "category": "工厂", "text": text, "kind": "factory", "title": "v14 多产物测试",
             "inputs": [{"product": "铁矿", "per_minute": 180}],
             "outputs": [{"product": "铁块", "per_minute": 120},
                         {"product": "氢", "per_minute": 60}]})

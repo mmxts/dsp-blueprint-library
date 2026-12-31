@@ -14,7 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 try:
     from PySide6.QtWidgets import (
-        QApplication, QComboBox, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox, QWidget,
+        QApplication, QComboBox, QLabel, QLineEdit, QPlainTextEdit, QPushButton, QSpinBox, QWidget,
     )
 except ImportError:
     QApplication = None
@@ -55,10 +55,66 @@ class SubmitPageTest(unittest.TestCase):
     def kind(self):
         return self.field(QComboBox, "蓝图类型")
 
+    def choose_category(self, name):
+        combo = self.field(QComboBox, "蓝图分类")
+        combo.setCurrentIndex(combo.findData(name))
+        self.assertEqual(combo.currentData(), name)
+
     def publish(self, text):
         next(b for b in self.page.findChildren(QPushButton) if b.text() == text).click()
         self.window.open_detail.assert_called_once_with(9)
         return self.window.api.post.call_args_list
+
+    def test_category_required_restored_and_sent_as_full_path(self):
+        self.window.api.get.return_value["categories"] = ["工厂", "戴森球", "星环/多层", "未分类", "仙术"]
+        self.page.refresh()
+        category = self.field(QComboBox, "蓝图分类")
+        self.assertFalse(category.isEditable())
+        self.assertFalse(category.currentData())
+        self.assertEqual(category.findData("仙术"), -1)
+        self.assertEqual(category.findData("未分类"), -1)
+        self.assertTrue(any("分类错误可能导致蓝图进入裁决庭" in label.text()
+                            for label in self.page.findChildren(QLabel)))
+        self.choose_category("工厂")
+        path = Path(__file__).parent / "fixtures" / "blueprint_dyson.txt"
+        self.page.findChild(self.ui.FileDropLabel).fileDropped.emit(str(path))
+        self.assertFalse(category.currentData())
+        next(b for b in self.page.findChildren(QPushButton) if b.text() == "发布蓝图").click()
+        self.window.api.post.assert_not_called()
+        self.assertIn("分类", self.messages.information.call_args.args[2])
+        self.choose_category("星环/多层")
+        self.page.refresh()
+        self.assertEqual(self.field(QComboBox, "蓝图分类").currentData(), "星环/多层")
+        upload, = self.publish("发布蓝图")
+        self.assertEqual(upload.args[1]["category"], "星环")
+        self.assertEqual(upload.args[1]["category_path"], "星环/多层")
+
+    def test_legacy_or_retired_draft_category_requires_explicit_reselection(self):
+        # 服务端成功返回当前目录，才能判断某个自定义分类已经下架。
+        self.window.api.get.return_value["categories"] = ["工厂", "机甲"]
+        self.page.refresh()
+        self.field(QLineEdit, "标题").setText("仍在编辑")
+        self.assertTrue(self.page.flush_draft())
+        path = self.page._draft.path
+        draft = json.loads(path.read_text(encoding="utf-8"))
+        del draft["category_path"]
+        for fields in ({}, {"category_path": "仙术"}, {"category_path": "下架的分类"}):
+            path.write_text(json.dumps({**draft, **fields}), encoding="utf-8")
+            self.page.refresh()
+            self.assertFalse(self.field(QComboBox, "蓝图分类").currentData())
+            self.assertEqual(self.field(QLineEdit, "标题").text(), "仍在编辑")
+
+    def test_temporary_directory_failure_preserves_custom_category_for_editing(self):
+        self.window.api.get.return_value["categories"] = ["物流/星际"]
+        self.page.refresh()
+        self.choose_category("物流/星际")
+        self.window.api.get.side_effect = self.ui.ApiError("服务暂不可用")
+        self.page.refresh()
+        self.assertEqual(self.field(QComboBox, "蓝图分类").currentData(), "物流/星际")
+        self.field(QLineEdit, "标题").setText("离线改名")
+        self.assertTrue(self.page.flush_draft())
+        saved = json.loads(self.page._draft.path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["category_path"], "物流/星际")
 
     def test_free_version_keeps_tags_price_and_link(self):
         self.page.start_blueprint_version({
@@ -69,6 +125,7 @@ class SubmitPageTest(unittest.TestCase):
         self.assertFalse(self.kind().isEnabled())
         path = Path(__file__).parent / "fixtures" / "blueprint1.txt"
         self.page.findChild(self.ui.FileDropLabel).fileDropped.emit(str(path))
+        self.choose_category("工厂")
         upload, link = self.publish("发布新版本")
         body = upload.args[1]
         self.assertEqual(body["price"], 0)
@@ -83,6 +140,7 @@ class SubmitPageTest(unittest.TestCase):
         self.assertTrue(self.kind().isEnabled())
         path = Path(__file__).parent / "fixtures" / "blueprint_mecha.mecha"
         self.page.findChild(self.ui.FileDropLabel).fileDropped.emit(str(path))
+        self.choose_category("机甲")
         upload, = self.publish("发布蓝图")
         self.assertEqual(upload.args[0], "/api/blueprints")
         self.assertEqual(upload.args[1]["title"], "")
@@ -184,6 +242,7 @@ class SubmitPageTest(unittest.TestCase):
             path.write_bytes(raw)
             self.page.findChild(self.ui.FileDropLabel).fileDropped.emit(str(path))
         self.window.api.post.side_effect = self.ui.ApiError("上传失败")
+        self.choose_category("机甲")
         next(b for b in self.page.findChildren(QPushButton) if b.text() == "发布蓝图").click()
         self.page.refresh()
         self.assertEqual(self.kind().currentData(), "mecha")
@@ -231,6 +290,7 @@ class SubmitPageTest(unittest.TestCase):
         self.page.start_blueprint_version(src)
         path = Path(__file__).parent / "fixtures" / "blueprint_mecha.mecha"
         self.page.findChild(self.ui.FileDropLabel).fileDropped.emit(str(path))
+        self.choose_category("机甲")
         next(b for b in self.page.findChildren(QPushButton) if b.text() == "发布新版本").click()
         self.window.open_detail.assert_not_called()
         self.page = self.ui.SubmitPage(self.window)
@@ -255,6 +315,7 @@ class SubmitPageTest(unittest.TestCase):
         path = Path(__file__).parent / "fixtures" / "blueprint_mecha.mecha"
         self.page.findChild(self.ui.FileDropLabel).fileDropped.emit(str(path))
         self.window.api.post.side_effect = self.ui.ApiError("重复", 409, {"blueprint_id": 9})
+        self.choose_category("机甲")
         next(b for b in self.page.findChildren(QPushButton) if b.text() == "发布新版本").click()
         self.assertEqual(self.window.api.post.call_count, 1)
         self.assertFalse(any(b.text() == "重试关联" for b in self.page.findChildren(QPushButton)))
@@ -297,6 +358,7 @@ class SubmitPageTest(unittest.TestCase):
         self.page.start_new_version(report)
         path = Path(__file__).parent / "fixtures" / "blueprint_mecha.mecha"
         self.page.findChild(self.ui.FileDropLabel).fileDropped.emit(str(path))
+        self.choose_category("机甲")
         next(b for b in self.page.findChildren(QPushButton) if b.text() == "发布新版本").click()
         report["new_blueprint_id"] = 10
         self.page.start_new_version(report)

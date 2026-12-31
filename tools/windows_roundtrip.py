@@ -110,6 +110,9 @@ def upgrade(root):
     db.add_points(1, price + 17)
     db.buy_shop_item(1, "border_gold")
     db.equip_item(1, "border_gold")
+    db.set_sponsor(2, True)
+    db.set_sponsor_listing(2, False)
+    db.set_following_hidden(2, True)
     backup(live, root / "new.zip")
 
 
@@ -133,6 +136,9 @@ def final_check(root):
         case, = db.list_arbitration_cases()
         comment, = db.list_arbitration_comments(case["id"])["items"]
         assert (comment["user_id"], comment["text"], case["juror_count"]) == (3, "样例讨论", 0)
+        assert db.following_view(2) == (True, [])
+        assert db.get_wallet(2)["sponsor_active"] and not db.get_wallet(2)["sponsor_listed"]
+        assert db.list_sponsors() == []
         user = db.get_user(1)
         assert user["points"] == 17 and equipped_of(user)["blueprint_border"] == "border_gold"
         assert [item["code"] for item in db.list_shop_items(1) if item["owned"]] == ["border_gold"]
@@ -164,6 +170,7 @@ def main():
     result = {"complete": True, "baseline": BASELINE, "passed": [
         "旧库副本升级和标题当量回填", "新版恢复旧备份，旧版打开新版库并恢复新备份",
         "旧版改名保留手填当量", "订阅、关注、收藏、讨论、积分与装扮保留",
+        "关注列表和赞助名单偏好在重新升级后保留",
         "恢复后无会话、历史或本机配置", "五份原件逐字节一致，SQLite 完整性检查通过",
     ]}
     args.output.mkdir(parents=True, exist_ok=True)

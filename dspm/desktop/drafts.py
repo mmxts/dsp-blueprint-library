@@ -60,6 +60,8 @@ def _read(path: Path, expected_kind: str) -> dict:
         raise ValueError("草稿缺少文本字段")
     if not isinstance(data.get("dyson_equivalent_input", ""), str):
         raise ValueError("草稿当量输入格式错误")
+    if not isinstance(data.get("category_path", ""), str):
+        raise ValueError("草稿分类格式错误")
     if not isinstance(data.get("price"), int) or not 0 <= data["price"] <= 2**31 - 1:
         raise ValueError("积分格式错误")
     if data.get("draft_unit") not in ("min", "sec"):

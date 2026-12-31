@@ -76,7 +76,7 @@ class FeatureV05Test(unittest.TestCase):
         cls.author.call("POST", "/api/login", {"username": "v05作者", "password": "pass1234"})
         cls.texts = {i: (FIX / f"blueprint{i}.txt").read_text(encoding="utf-8") for i in (1, 2, 3)}
         s, j = cls.author.call("POST", "/api/blueprints", {
-            "text": cls.texts[1], "kind": "factory", "title": "v05原版"})
+            "category": "工厂", "text": cls.texts[1], "kind": "factory", "title": "v05原版"})
         assert s == 200, j
         cls.bp1 = j["blueprint"]["id"]
         cls.reporter_id = st.create_user("v05举报人", auth.hash_password("pass1234"), "举报人",
@@ -111,7 +111,7 @@ class FeatureV05Test(unittest.TestCase):
         self.assertEqual(s, 400)
         # 举报人不能冒充新版本
         s, j2 = self.author.call("POST", "/api/blueprints", {
-            "text": self.texts[2], "kind": "factory", "title": "v05新版"})
+            "category": "工厂", "text": self.texts[2], "kind": "factory", "title": "v05新版"})
         self.assertEqual(s, 200, j2)
         new_id = j2["blueprint"]["id"]
         s, j = reporter.call("POST", f"/api/reports/{rid}/new-version",

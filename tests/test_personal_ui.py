@@ -45,7 +45,7 @@ class PersonalUiTest(unittest.TestCase):
         fixtures = Path(__file__).parent / "fixtures"
         self.a, self.b = [author.post("/api/blueprints", {
             "text": (fixtures / f"blueprint{i}.txt").read_text(encoding="utf-8"),
-            "kind": "factory", "title": f"付费蓝图 {i}", "price": 3,
+            "category": "工厂", "kind": "factory", "title": f"付费蓝图 {i}", "price": 3,
         })["blueprint"]["id"] for i in (1, 2)]
         self.api = ApiClient(base)
         self.uid = self.api.register("reader", "读者", "secret2")["user"]["id"]

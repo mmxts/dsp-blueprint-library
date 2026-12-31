@@ -56,7 +56,7 @@ class DesktopSmokeTest(unittest.TestCase):
         cls.api.setup_admin("窗口测试管理员", "慢慢下天山", "secret1")
         r = cls.api.post("/api/blueprints", {
             "text": FIXTURE.read_text(encoding="utf-8"),
-            "kind": "factory", "title": "冒烟测试图"})
+            "category": "工厂", "kind": "factory", "title": "冒烟测试图"})
         cls.bp_id = r["blueprint"]["id"]
 
         cls.app = QApplication.instance() or QApplication([])

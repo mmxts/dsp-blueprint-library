@@ -67,7 +67,7 @@ class DysonEquivalentTest(unittest.TestCase):
             self.assert_equivalent(db.get_blueprint(item), 7, "title")
 
     def test_editor_priority_clear_and_unchanged_original(self):
-        body = {"kind": "dyson_sphere", "text": SPHERE.read_text(encoding="utf-8"),
+        body = {"category": "戴森球", "kind": "dyson_sphere", "text": SPHERE.read_text(encoding="utf-8"),
                 "title": "球--12", "price": 0, "dyson_equivalent": "0005"}
         bp = server.api_upload(self.app, {"user": self.user, "body": body})["blueprint"]
         self.assert_equivalent(bp, 5, "manual")
@@ -92,7 +92,7 @@ class DysonEquivalentTest(unittest.TestCase):
         self.assertEqual(read_original(self.app.upload_dir, detail), original)
 
     def test_invalid_values_do_not_write_original_or_change_metadata(self):
-        body = {"kind": "dyson_sphere", "text": SPHERE.read_text(encoding="utf-8")}
+        body = {"category": "戴森球", "kind": "dyson_sphere", "text": SPHERE.read_text(encoding="utf-8")}
         for invalid in (True, False, -1, 1.5, "1.0", "1e8", "+42", [], {}, "４２", 2**63):
             req = {"user": self.user, "body": dict(body, dyson_equivalent=invalid)}
             with self.assertRaises(server.ApiError) as err:
@@ -154,7 +154,7 @@ class DysonEquivalentTest(unittest.TestCase):
         self.assert_equivalent(self.db.get_blueprint(bp["id"]), 8, "manual")
 
     def test_upload_uses_filename_only_if_used_as_title(self):
-        body = {"kind": "dyson_sphere", "text": SPHERE.read_text(encoding="utf-8"),
+        body = {"category": "戴森球", "kind": "dyson_sphere", "text": SPHERE.read_text(encoding="utf-8"),
                 "file_name": "A" * 96 + "--12345.txt"}
         bp = server.api_upload(self.app, {"user": self.user, "body": body})["blueprint"]
         self.assert_equivalent(bp, 12345, "title")

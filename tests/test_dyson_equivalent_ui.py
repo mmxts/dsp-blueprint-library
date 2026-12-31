@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
-    from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QPushButton
+    from PySide6.QtWidgets import QApplication, QComboBox, QLabel, QLineEdit, QPushButton
 except ImportError:
     QApplication = None
 
@@ -92,6 +92,8 @@ class DysonEquivalentUiTest(unittest.TestCase):
         self.assertTrue(edit.isVisible())
         self.assertIn("12345", edit.placeholderText())
         edit.setText("7.5")
+        category = page.findChild(QComboBox, "submitCategory")
+        category.setCurrentIndex(category.findData("戴森球"))
         page.refresh()
         edit = page.findChild(self.ui.EquivalentEdit)
         self.assertEqual(edit.text(), "7.5")

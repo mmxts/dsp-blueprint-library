@@ -507,6 +507,19 @@ def api_sponsors(app: App, req: dict):
     return {"sponsors": rows, "total": len(rows)}
 
 
+@route("POST", r"/api/me/sponsor-listing")
+def api_sponsor_listing(app: App, req: dict):
+    uid = _personal_writer(req)
+    body = req["body"]
+    if body.keys() - {"listed", "expected_user_id"} or type(body.get("listed")) is not bool:
+        raise ApiError(400, "仅可提交本人的名单开关，值须为 true 或 false。")
+    try:
+        app.store.set_sponsor_listing(uid, body["listed"])
+    except StoreError as exc:
+        raise ApiError(403, str(exc)) from exc
+    return {"listed": body["listed"]}
+
+
 @route("GET", r"/api/shop")
 def api_shop(app: App, req: dict):
     return {"items": app.store.list_shop_items(req["user"]["id"] if req["user"] else None),
@@ -798,16 +811,37 @@ def api_user_follow(app: App, req: dict, id: str):
 
 @route("GET", r"/api/users/(?P<id>\d+)/following")
 def api_user_following(app: App, req: dict, id: str):
-    if not app.store.get_user(int(id)):
-        raise ApiError(404, "没有这个用户。")
-    return {"users": [_profile_user(u) for u in app.store.list_following(int(id))]}
+    uid = _integer(id, "账号编号无效。")
+    try:
+        hidden, users = app.store.following_view(uid)
+    except StoreError as exc:
+        raise ApiError(404, str(exc)) from exc
+    result = {"users": [_profile_user(u) for u in users]}
+    if req["user"] and req["user"]["id"] == uid:
+        result["hidden"] = hidden
+    return result
+
+
+@route("POST", r"/api/me/following-visibility")
+def api_following_visibility(app: App, req: dict):
+    uid = _personal_writer(req)
+    body = req["body"]
+    hidden = body.get("hidden")
+    if body.keys() - {"hidden", "expected_user_id"} or type(hidden) is not bool:
+        raise ApiError(400, "仅可提交本人的关注列表开关，值须为 true 或 false。")
+    try:
+        app.store.set_following_hidden(uid, hidden)
+    except StoreError as exc:
+        raise ApiError(403, str(exc)) from exc
+    return {"hidden": hidden}
 
 
 @route("GET", r"/api/users/(?P<id>\d+)/followers")
 def api_user_followers(app: App, req: dict, id: str):
-    if not app.store.get_user(int(id)):
+    uid = _integer(id, "账号编号无效。")
+    if not app.store.get_user(uid):
         raise ApiError(404, "没有这个用户。")
-    return {"users": [_profile_user(u) for u in app.store.list_followers(int(id))]}
+    return {"users": [_profile_user(u) for u in app.store.list_followers(uid)]}
 
 
 @route("POST", r"/api/blueprints/(?P<id>\d+)/preview")
@@ -909,6 +943,12 @@ def api_blueprint_new_version(app: App, req: dict, id: str):
     return {"ok": True, "new_blueprint_id": new_id}
 
 
+@route("GET", r"/api/submission-categories")
+def api_submission_categories(app: App, req: dict):
+    _require_user(req)
+    return {"categories": app.store.submission_categories()}
+
+
 @route("POST", r"/api/blueprints")
 def api_upload(app: App, req: dict):
     u = _require_user(req)
@@ -918,6 +958,13 @@ def api_upload(app: App, req: dict):
     kind = str(b.get("kind") or "factory").strip().lower()
     if kind not in KINDS:
         raise ApiError(400, "蓝图类型只能是 工厂 / 戴森球 / 机甲。")
+    category = b.get("category")
+    category_path = b.get("category_path", category)
+    if (not isinstance(category, str) or not isinstance(category_path, str)
+            or not category or len(category_path) > 200
+            or category_path.partition("/")[0] != category
+            or category_path not in app.store.submission_categories()):
+        raise ApiError(400, "请从当前蓝图库选择有效的蓝图分类，旧版客户端请更新后再投稿。")
     equivalent = _equivalent_input(b, kind)
     file_name = str(b.get("file_name") or "")
     if kind != "dyson_sphere":
@@ -976,7 +1023,6 @@ def api_upload(app: App, req: dict):
     elif len(title) > DYSON_TITLE_LIMIT:
         raise ApiError(400, f"戴森球标题最多 {DYSON_TITLE_LIMIT} 个字。")
     desc = str(b.get("description") or default_desc or "").strip()[:4000]
-    category = str(b.get("category") or "未分类").strip()[:20] or "未分类"
     tags = str(b.get("tags") or "").strip()[:200]
     author_name = (u.get("display_name") or u["username"]).strip()[:40] or "佚名"
     price = _integer(b.get("price", 1), "价格要是一个整数积分。")
@@ -1020,7 +1066,7 @@ def api_upload(app: App, req: dict):
         **equivalent,
         "fingerprint": fp, "title": title, "author_name": author_name,
         "author_id": u["id"], "uploader_id": u["id"], "description": desc,
-        "category": category, "tags": tags,
+        "category": category, "category_path": category_path, "tags": tags,
         "file_name": file_name,
         "game_version": meta["game_version"], "data_version": meta["data_version"],
         "header_version": meta["header_version"], "buildings": meta["buildings"],

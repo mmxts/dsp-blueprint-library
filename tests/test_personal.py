@@ -24,7 +24,7 @@ class PersonalTest(unittest.TestCase):
         self.db.add_points(self.uid, 10)
         fixture = Path(__file__).parent / "fixtures" / "blueprint1.txt"
         self.code = fixture.read_text(encoding="utf-8").strip()
-        bp = self.call(server.api_upload, user=self.author, text=self.code, title="Alpha 产线", price=3)
+        bp = self.call(server.api_upload, user=self.author, category="工厂", text=self.code, title="Alpha 产线", price=3)
         self.bid = bp["blueprint"]["id"]
 
     def call(self, handler, *parts, user=None, **body):

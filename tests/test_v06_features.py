@@ -87,7 +87,7 @@ class FeatureV06Test(unittest.TestCase):
 
     def _upload(self, text, title, price=1):
         s, j = self.admin.call("POST", "/api/blueprints",
-                               {"text": text, "kind": "factory", "title": title, "price": price})
+                               {"category": "工厂", "text": text, "kind": "factory", "title": title, "price": price})
         self.assertEqual(s, 200, j)
         return j["blueprint"]["id"]
 
@@ -123,7 +123,7 @@ class FeatureV06Test(unittest.TestCase):
         self.assertEqual(economy.author_experience(1, {1: 1}), 0)  # 差评扣成 0
         # 价格超上限不给传
         s, j = self.admin.call("POST", "/api/blueprints",
-                               {"text": self.texts[2], "kind": "factory", "title": "太贵", "price": 101})
+                               {"category": "工厂", "text": self.texts[2], "kind": "factory", "title": "太贵", "price": 101})
         self.assertEqual(s, 400)
 
         # 平台固定抽 5% 积分：定价 20 作者得 19（扣的是积分不是现金）
@@ -231,7 +231,7 @@ class FeatureV06Test(unittest.TestCase):
 
         s, jn = self.admin.call("POST", "/api/blueprints", {
             "text": (FIX / "blueprint_dyson.txt").read_text(encoding="utf-8"),
-            "kind": "dyson_sphere", "title": "v06 预览图新版"})
+            "category": "戴森球", "kind": "dyson_sphere", "title": "v06 预览图新版"})
         self.assertEqual(s, 200, jn)
         new_id = jn["blueprint"]["id"]
         s, j = self.admin.call("POST", f"/api/blueprints/{bid}/new-version",

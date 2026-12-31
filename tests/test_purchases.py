@@ -37,7 +37,7 @@ class PurchaseTest(unittest.TestCase):
     def test_upload_never_overwrites_conflicting_original_or_named_tmp(self):
         author = self.db.get_user(self.owner)
         author["can_upload"] = 1
-        req = {"user": author, "body": {"text": self.data.decode("utf-8")}}
+        req = {"user": author, "body": {"category": "工厂", "text": self.data.decode("utf-8")}}
         with self.db.conn() as db:
             db.execute("DELETE FROM blueprints WHERE id=?", (self.bid,))
         self.src.write_bytes(b"existing")

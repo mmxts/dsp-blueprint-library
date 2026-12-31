@@ -2529,6 +2529,7 @@ class SubmitPage(QWidget):
     # ----- 状态三：投稿表单
 
     def _show_form(self) -> None:
+        from ..kinds import DEFAULT_CATEGORIES, selectable_category
         from .drafts import SubmissionDraft, version_receipt
 
         # 只把新版关联带进本次表单，离开后从侧栏发新稿不会关联到旧图。
@@ -2637,6 +2638,30 @@ class SubmitPage(QWidget):
             title_edit.setMaxLength(100)
         title_edit.setText(restored.get("title", (report or {}).get("blueprint_title") or source.get("title") or ""))
         meta.addWidget(title_edit)
+        meta.addWidget(lbl("蓝图分类（必选）", "muted"))
+        category = QComboBox()
+        category.setObjectName("submitCategory")
+        category.setAccessibleName("蓝图分类")
+        category.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        category.addItem("请选择蓝图分类", "")
+        saved_category = restored.get("category_path", "")
+        try:
+            response = self.w.api.get("/api/submission-categories")
+            choices = response.get("categories") if isinstance(response, dict) else None
+        except ApiError:
+            choices = None
+        if not isinstance(choices, list):
+            choices = DEFAULT_CATEGORIES
+            if selectable_category(saved_category) and saved_category not in choices:
+                # 暂时离线仍可继续编辑，实际发布由服务端重新检查。
+                choices = (*choices, saved_category)
+            meta.addWidget(lbl("暂时无法获取分类目录，发布时将重新校验所选分类。", "muted", wrap=True))
+        for path in choices:
+            if selectable_category(path):
+                category.addItem(path.replace("/", " › "), path)
+        meta.addWidget(category)
+        meta.addWidget(lbl("请严格考虑蓝图分类，任何人都有权对蓝图分类是否错误提出异议（分类错误可能导致蓝图进入裁决庭）。",
+                           "muted", wrap=True))
         equivalent_label = lbl("戴森球当量（可选）", "muted")
         equivalent = EquivalentEdit(title_edit)
         equivalent.setText(restored.get("dyson_equivalent_input", ""))
@@ -2689,6 +2714,7 @@ class SubmitPage(QWidget):
 
         def capture() -> dict:
             return {"kind": kind_combo.currentData(), "title": title_edit.text(),
+                    "category_path": category.currentData(),
                     "dyson_equivalent_input": equivalent.text(),
                     "description": desc_edit.toPlainText(), "price": price_spin.value(),
                     "text": text_edit.toPlainText(), "pending_link": pending_link,
@@ -2710,6 +2736,7 @@ class SubmitPage(QWidget):
 
         def apply_kind() -> None:
             kind = kind_combo.currentData()
+            category.setCurrentIndex(0)
             for field in (equivalent_label, equivalent, equivalent_help):
                 field.setVisible(kind == "dyson_sphere")
             # 戴森球标题由服务端验长，输入框截断会把尾部数字识别成另一个值。
@@ -2808,8 +2835,15 @@ class SubmitPage(QWidget):
                     return
                 finish_upload(bp)
                 return
+            path = category.currentData()
+            if not path:
+                QMessageBox.information(self, "缺少分类", "请先选择蓝图分类。")
+                scroll.ensureWidgetVisible(category)
+                category.setFocus()
+                return
             kind = kind_combo.currentData()
             body = {
+                "category": path.partition("/")[0], "category_path": path,
                 "kind": kind, "file_name": state["file_name"],
                 "title": title_edit.text().strip(),
                 "price": price_spin.value(),
@@ -2868,13 +2902,15 @@ class SubmitPage(QWidget):
         submit_btn.clicked.connect(do_submit)
         apply_kind()
         if restored:
+            category.setCurrentIndex(max(0, category.findData(saved_category)))
             text_edit.setPlainText(restored["text"])
             if restored["file_name"]:
                 set_file(restored["file_name"], restored["content_base64"], restored["file_size"])
         if pending_link:
             show_pending_link()
         draft.watch(capture)
-        for signal in (kind_combo.currentIndexChanged, title_edit.textChanged, desc_edit.textChanged,
+        for signal in (kind_combo.currentIndexChanged, category.currentIndexChanged,
+                       title_edit.textChanged, desc_edit.textChanged,
                        equivalent.textChanged,
                        price_spin.valueChanged, text_edit.textChanged, factory.picker.toggled,
                        factory.production.changed):
@@ -3546,7 +3582,7 @@ class SponsorListDialog(QDialog):
         v.setContentsMargins(18, 16, 18, 14)
         v.setSpacing(8)
         v.addWidget(lbl("✦ 星冕赞助者名单", "h1"))
-        v.addWidget(lbl("赞助是自愿支持，不是会员，不卖功能特权。名单按赞助先后排。", "muted", wrap=True))
+        v.addWidget(lbl("只展示选择公开的赞助者，按赞助时间先后排列。", "muted", wrap=True))
         self.search = QLineEdit()
         self.search.setPlaceholderText("搜赞助者名字 / @账号……")
         self.search.setClearButtonEnabled(True)
@@ -3578,9 +3614,9 @@ class SponsorListDialog(QDialog):
             self.listv.addStretch(1)
             return
         rows = data.get("sponsors") or []
-        self.listv.addWidget(lbl(f"共 {data.get('total', len(rows))} 位星冕赞助者", "h3"))
+        self.listv.addWidget(lbl(f"公开名单 · {data.get('total', len(rows))} 人", "h3"))
         if not rows:
-            self.listv.addWidget(lbl("没搜到这个名字的赞助者。" if q else "还没有星冕赞助者。", "muted"))
+            self.listv.addWidget(lbl("公开名单中没有匹配项。" if q else "暂无公开的星冕赞助者。", "muted"))
         for u in rows:
             card = QFrame()
             card.setProperty("card", True)
@@ -3716,8 +3752,18 @@ class WalletPage(QWidget):
         spl.setContentsMargins(18, 12, 18, 12)
         spl.setSpacing(6)
         spl.addWidget(lbl("赞助", "h2"))
-        spl.addWidget(lbl("赞助不是会员，也不卖功能特权，只是自愿支持。名字会进「星冕赞助者名单」。",
-                          "muted", wrap=True))
+        spl.addWidget(lbl("赞助是自愿支持，不提供会员特权。", "muted", wrap=True))
+        if wallet.get("sponsor_active") and permissions.level_of(u) != 6:
+            if type(wallet.get("sponsor_listed")) is bool:
+                listed = QCheckBox("在星冕赞助者名单公开我的昵称和账号")
+                listed.setObjectName("sponsorListed")
+                listed.setChecked(wallet["sponsor_listed"])
+                listed.clicked.connect(lambda on: self._set_sponsor_listing(listed, u["id"], on))
+                spl.addWidget(listed)
+                spl.addWidget(lbl("取消勾选后，名单和名单搜索都不再显示你。赞助权益保留，"
+                                  "个人主页、蓝图和裁决庭仍显示赞助标记。", "muted", wrap=True))
+            else:
+                spl.addWidget(lbl("当前服务未提供名单显示设置。", "muted"))
         banner = QLabel()
         pm = QPixmap(str(asset_path("defaults/sponsor_placeholder.png")))
         if not pm.isNull():
@@ -3747,6 +3793,20 @@ class WalletPage(QWidget):
 
     def _open_sponsors(self) -> None:
         SponsorListDialog(self.w, self).exec()
+
+    def _set_sponsor_listing(self, checkbox: QCheckBox, uid: int, listed: bool) -> None:
+        if (self.w.user or {}).get("id") != uid:
+            checkbox.setChecked(not listed)
+            return
+        try:
+            result = self.w.api.post("/api/me/sponsor-listing", {"listed": listed, "expected_user_id": uid})
+            if not isinstance(result, dict) or result.get("listed") is not listed:
+                raise ApiError("服务未确认名单设置。")
+        except ApiError as exc:
+            checkbox.setChecked(not listed)
+            QMessageBox.warning(self, "未能确认名单设置", literal_text(exc.message + "\n请重新打开积分商城核对。"))
+            return
+        self.w.statusBar().showMessage("已在赞助者名单公开" if listed else "已从赞助者名单隐藏", 4000)
 
     def _open_sponsor_entry(self) -> None:
         QMessageBox.information(self, "赞助入口筹备中", "赞助通道暂时还没开，先不收款。\n"

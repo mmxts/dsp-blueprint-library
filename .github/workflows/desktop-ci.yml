@@ -6,7 +6,7 @@ on:
     types: [checks_requested]
   workflow_dispatch:
   push:
-    branches: [fix/desktop-review-12, feat/profile-settings, feat/windows-followup]
+    branches: [fix/desktop-review-12, feat/profile-settings, feat/windows-followup, 'review/win-*']
 
 permissions:
   contents: read
@@ -21,7 +21,7 @@ jobs:
     # 仅在投稿分支所在的 fork 验证 push。上游用 PR 的合并结果验证。
     if: github.event_name != 'push' || github.event.repository.fork == true
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       PYTHONUTF8: '1'
       PYTHONFAULTHANDLER: '1'
@@ -69,7 +69,7 @@ jobs:
                   raise SystemExit("Windows 无法加载中文字体")
               ctypes.windll.user32.SendNotifyMessageW(0xffff, 0x001d, 0, 0)  # WM_FONTCHANGE
       - name: 编译 Python 源码
-        run: python -m compileall -q -f dspbp dspm tests tools run_desktop.py
+        run: python -m compileall -q -f dspbp dspm tests tools run_desktop.py run_beta_user.py run_beta_admin.py
       - name: 确认 Qt 测试依赖和离屏平台可用
         shell: python
         run: |
@@ -97,7 +97,7 @@ jobs:
           QT_QPA_PLATFORM: windows
         run: python -B -m unittest -v tests.test_link_navigation_ui
       - name: 验证旧版建库、升级、备份与回滚
-        if: github.event_name == 'push' && github.ref == 'refs/heads/feat/windows-followup'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/feat/windows-followup' || startsWith(github.ref, 'refs/heads/review/win-'))
         run: python -B tools/windows_roundtrip.py --output "${{ runner.temp }}/windows-evidence"
       - name: 安装 Windows 打包工具
         run: >-
@@ -119,6 +119,32 @@ jobs:
           --output "${{ runner.temp }}/windows-evidence"
           --exe "${{ runner.temp }}/dsp-dist/DSP蓝图库/DSP蓝图库.exe"
           --shell-links
+      - name: 打包 Beta 用户端
+        env:
+          DSPM_BUILD_EDITION: user
+        run: >-
+          python -m PyInstaller --clean
+          --distpath "${{ runner.temp }}/dsp-dist"
+          --workpath "${{ runner.temp }}/dsp-build-user"
+          "DSP蓝图库.spec"
+      - name: 打包 Beta 管理员端
+        env:
+          DSPM_BUILD_EDITION: admin
+        run: >-
+          python -m PyInstaller --clean
+          --distpath "${{ runner.temp }}/dsp-dist"
+          --workpath "${{ runner.temp }}/dsp-build-admin"
+          "DSP蓝图库.spec"
+      - name: 验证 Windows 双端 Beta 测试包
+        timeout-minutes: 5
+        env:
+          QT_QPA_PLATFORM: windows
+          QT_SCALE_FACTOR: '1'
+        run: >-
+          python -B tools/windows_beta.py
+          --user "${{ runner.temp }}/dsp-dist/DSP蓝图库-Beta-用户端/DSP蓝图库-Beta-用户端.exe"
+          --admin "${{ runner.temp }}/dsp-dist/DSP蓝图库-Beta-管理员端/DSP蓝图库-Beta-管理员端.exe"
+          --output "${{ runner.temp }}/windows-evidence"
       - name: 保存 Windows 验证记录
         if: >-
           !cancelled() && (steps.smoke.outcome == 'success' || steps.smoke.outcome == 'failure'
@@ -131,43 +157,67 @@ jobs:
             ${{ runner.temp }}/windows-evidence/*.json
           retention-days: 7
           if-no-files-found: error
-      - name: 检查 Windows 资源并压缩测试版
+      - name: 检查三个包的资源及数据隔离，仅压缩两份 Beta
         shell: python
         run: |
           import os
+          import stat
           from pathlib import Path
           from zipfile import ZIP_DEFLATED, ZipFile
 
           temp = Path(os.environ["RUNNER_TEMP"])
-          app = temp / "dsp-dist" / "DSP蓝图库"
-          required = ("DSP蓝图库.exe", "_internal/assets/app.ico", "_internal/dspm/mod/DSPMDysonApply.dll")
-          for name in required:
-              if not (app / name).is_file() or not (app / name).stat().st_size:
-                  raise SystemExit(f"打包缺少 {name}")
-          for name in ("frame_orbit", "frame_bolt", "border_gold", "border_aurora",
-                       "title_traveler", "title_tyson", "title_fisher"):
-              image = app / "_internal" / "assets" / "cosmetics" / (name + ".svg")
-              if not image.is_file() or not image.stat().st_size:
-                  raise SystemExit(f"打包缺少装扮 {name}")
-          if not any(app.rglob("qwindows.dll")):
-              raise SystemExit("打包缺少 Qt Windows 平台插件")
+          run = f"{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+          resources = {"assets/app.ico", "dspm/mod/DSPMDysonApply.dll", "assets/brand/dsp-logo.png"}
+          resources.update(f"assets/cosmetics/{name}.svg" for name in (
+              "frame_orbit", "frame_bolt", "border_gold", "border_aurora",
+              "title_traveler", "title_tyson", "title_fisher"))
+          resources.update(p.as_posix() for p in Path("assets").rglob("*") if p.is_file())
+          private = {"data", "uploads", "backups", "drafts", "logs", "local.json", "sync_state.json", ".secrets"}
 
-          archive = temp / f"DSP-Blueprint-win-x64-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}.zip"
-          with ZipFile(archive, "x", ZIP_DEFLATED) as out:
+          def check(app):
+              exe = app / (app.name + ".exe")
+              if set(app.iterdir()) != {exe, app / "_internal"} or not exe.is_file() or not exe.stat().st_size:
+                  raise SystemExit(f"{app.name} 目录或程序异常")
+              files = []
               for path in app.rglob("*"):
                   name = path.name.casefold()
-                  if (path.is_symlink() or name in {"data", "uploads", "local.json"}
-                          or name.startswith("desktop_cookies") or name.endswith((".db", ".log"))):
+                  if (path.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                          or name in private or name.startswith(("desktop_cookies", ".env"))
+                          or name.endswith((".db", ".db-wal", ".db-shm", ".db-journal", ".sqlite", ".sqlite3", ".log"))):
                       raise SystemExit(f"测试包包含链接或运行数据，停止上传：{path.relative_to(app)}")
                   if path.is_file():
+                      files.append(path)
+              for name in resources:
+                  target = app / "_internal" / name
+                  if not target.is_file() or not target.stat().st_size or target.read_bytes() != Path(name).read_bytes():
+                      raise SystemExit(f"{app.name} 资源缺失或已改变：{name}")
+              if not any(p.name == "qwindows.dll" and p.stat().st_size for p in files):
+                  raise SystemExit(f"{app.name} 缺少 Qt Windows 平台插件")
+              return files
+
+          dist = temp / "dsp-dist"
+          check(dist / "DSP蓝图库")
+          for edition, label in (("user", "用户端"), ("admin", "管理员端")):
+              app = dist / f"DSP蓝图库-Beta-{label}"
+              files = check(app)
+              archive = temp / f"DSP-Blueprint-beta-{edition}-win-x64-{run}.zip"
+              with ZipFile(archive, "x", ZIP_DEFLATED) as out:
+                  for path in files:
                       out.write(path, path.relative_to(app.parent))
-          with ZipFile(archive) as bundle:
-              if bundle.testzip() is not None:
-                  raise SystemExit("Windows 测试包校验失败")
-      - name: 提供可直接下载的 Windows ZIP
+              with ZipFile(archive) as bundle:
+                  if bundle.testzip() is not None:
+                      raise SystemExit(f"{app.name} 测试包校验失败")
+      - name: 提供 Windows Beta 用户端 ZIP
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: ${{ runner.temp }}/DSP-Blueprint-win-x64-${{ github.run_id }}-${{ github.run_attempt }}.zip
+          path: ${{ runner.temp }}/DSP-Blueprint-beta-user-win-x64-${{ github.run_id }}-${{ github.run_attempt }}.zip
+          archive: false
+          retention-days: 7
+          if-no-files-found: error
+      - name: 提供 Windows Beta 管理员端 ZIP
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: ${{ runner.temp }}/DSP-Blueprint-beta-admin-win-x64-${{ github.run_id }}-${{ github.run_attempt }}.zip
           archive: false
           retention-days: 7
           if-no-files-found: error

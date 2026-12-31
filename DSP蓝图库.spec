@@ -1,8 +1,19 @@
 # -*- mode: python ; coding: utf-8 -*-
+import os
 
+
+editions = {
+    'standard': ('run_desktop.py', 'DSP蓝图库'),
+    'user': ('run_beta_user.py', 'DSP蓝图库-Beta-用户端'),
+    'admin': ('run_beta_admin.py', 'DSP蓝图库-Beta-管理员端'),
+}
+edition = os.environ.get('DSPM_BUILD_EDITION', 'standard')
+if edition not in editions:
+    raise SystemExit('DSPM_BUILD_EDITION 仅支持 standard、user 或 admin')
+entry, app_name = editions[edition]
 
 a = Analysis(
-    ['run_desktop.py'],
+    [entry],
     pathex=[],
     binaries=[],
     datas=[('dspm/mod/DSPMDysonApply.dll', 'dspm/mod'), ('assets', 'assets')],
@@ -21,7 +32,7 @@ exe = EXE(
     a.scripts,
     [],
     exclude_binaries=True,
-    name='DSP蓝图库',
+    name=app_name,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -41,5 +52,5 @@ coll = COLLECT(
     strip=False,
     upx=True,
     upx_exclude=[],
-    name='DSP蓝图库',
+    name=app_name,
 )

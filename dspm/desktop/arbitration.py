@@ -68,7 +68,8 @@ class CasePanel(QWidget):
         if self.voting:
             column.addWidget(self._ballot())
         column.addWidget(self._discussion())
-        if self.voting and permissions.is_admin(window.user):
+        from .edition import admin_enabled
+        if self.voting and admin_enabled() and permissions.is_admin(window.user):
             column.addWidget(button("管理员：立即按现有票数结案", "ghost", self._settle), 0, Qt.AlignRight)
         column.addStretch(1)
 

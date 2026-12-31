@@ -107,6 +107,8 @@ def _database(path: Path, source: Path | None = None) -> dict:
         history = db.execute("SELECT 1 FROM sqlite_master WHERE type='table'"
                              " AND name='blueprint_history' COLLATE NOCASE").fetchone()
         if source:
+            if db.execute("SELECT 1 FROM settings WHERE key='beta_until'").fetchone():
+                raise BackupError("临时灰测库不能导出整库备份。")
             with db:
                 db.execute("DELETE FROM sessions")
                 db.execute("DELETE FROM audit_log")

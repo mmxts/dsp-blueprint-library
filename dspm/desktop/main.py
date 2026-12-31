@@ -1,4 +1,4 @@
-"""桌面程序入口。默认启动本地服务，指定 --server 时只连接远程 API。"""
+"""桌面程序入口。标准版可启动本地服务，两个 Beta 版仅连接远程 API。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ import traceback
 from pathlib import Path
 from types import SimpleNamespace
 
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QInputDialog, QMessageBox
 
 from .. import auth, dysonmod
 from ..config import get_data_dir
@@ -19,6 +19,7 @@ from ..paths import is_link_or_junction
 from ..server import create_server
 from .api import ApiClient, ApiError, normalize_server_url
 from .app import MainWindow
+from .edition import edition, label
 from .library import check_library
 from .theme import apply_theme
 from .widgets import literal_text
@@ -39,25 +40,38 @@ def main(argv=None) -> int:
 
 
 def _main(argv=None) -> int:
+    beta = edition() != "standard"
     parser = argparse.ArgumentParser(prog="dspm-desktop", description="戴森球计划蓝图管理平台 · 桌面版")
     parser.add_argument("--data-dir", default=None)
     target = parser.add_mutually_exclusive_group()
-    target.add_argument("--port", type=int, default=0, help="本地服务端口，默认自动选空闲端口")
+    if not beta:
+        target.add_argument("--port", type=int, default=0, help="本地服务端口，默认自动选空闲端口")
     target.add_argument("--server", help="只连接指定的 HTTPS 远程服务，回环测试可用 HTTP")
     args = parser.parse_args(argv)
 
     data_dir = get_data_dir(args.data_dir)
     app = QApplication(sys.argv)
-    app.setApplicationName("DSP蓝图库")
-    app.setApplicationDisplayName("戴森球计划蓝图管理平台")
+    title = f"DSP蓝图库 · {label()}" if beta else "DSP蓝图库"
+    app.setApplicationName(title)
+    app.setApplicationDisplayName(title if beta else "戴森球计划蓝图管理平台")
     apply_theme(app)
 
-    if args.server is not None:
-        try:
-            return _run_remote(app, data_dir, args.server)
-        except (ApiError, OSError, ValueError) as exc:
-            QMessageBox.warning(None, "无法打开远程蓝图库", literal_text(str(exc)))
-            return 1
+    if beta or args.server is not None:
+        prompt = args.server is None
+        address = args.server or ""
+        while True:
+            if prompt:
+                address, accepted = QInputDialog.getText(
+                    None, title, "请输入可信的 HTTPS 服务器根地址，回环测试可使用 HTTP。", text=address)
+                if not accepted:
+                    return 0
+                address = address.strip()
+            try:
+                return _run_remote(app, data_dir, address)
+            except (ApiError, OSError, ValueError) as exc:
+                QMessageBox.warning(None, title if beta else "无法打开远程蓝图库", literal_text(str(exc)))
+                if not prompt:
+                    return 1
 
     previous = None
     while True:
@@ -79,10 +93,14 @@ def _main(argv=None) -> int:
         previous, data_dir = data_dir, next_data_dir
 
 
-def remote_data_dir(root: Path, base: str) -> Path:
+def remote_data_dir(root: Path, base: str, beta_instance: str = "") -> Path:
     """同一来源的不同账号仍由 SubmissionDraft 按用户编号分开保存。"""
-    name = hashlib.sha256(normalize_server_url(base).encode("ascii")).hexdigest()[:32]
-    parent = root.resolve() / "remote"
+    identity = normalize_server_url(base)
+    if beta_instance:
+        identity += "\n" + beta_instance
+    name = hashlib.sha256(identity.encode("ascii")).hexdigest()[:32]
+    version = edition()
+    parent = root.resolve() / ("remote" if version == "standard" else f"remote-beta-{version}")
     profile = parent / name
     for path in (parent, profile, profile / "drafts"):
         if is_link_or_junction(path):
@@ -95,9 +113,10 @@ def _run_remote(app, root: Path, base: str) -> int:
     api = ApiClient(base, remote=True)
     try:
         # 先确认服务类型，连接失败不能退回本机库或显示登录表单。
-        api.me(timeout=10)
+        info = api.me(timeout=10)
+        profile = remote_data_dir(root, api.base, info.get("beta_instance", ""))
         backend = SimpleNamespace(local_enabled=False, remote=True, stop=api.close)
-        win = MainWindow(api, backend, remote_data_dir(root, api.base))
+        win = MainWindow(api, backend, profile)
         win.show()
         status = app.exec()
         win.deleteLater()

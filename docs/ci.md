@@ -16,7 +16,7 @@ Windows 还会用原生 Qt 平台重跑[各链接入口测试](../tests/test_lin
 
 登录 GitHub，在 **Actions → Desktop CI** 选择对应提交或 PR 的运行，在 **Artifacts** 下载。文件保留 7 天。
 
-- `DSP-Blueprint-win-x64-运行编号-尝试次数.zip` 在 Windows 检查成功后提供。完整解压到新目录，保留 `_internal` 与 `DSP蓝图库.exe` 的相对位置。压缩包不含用户 `data`。来自 PR 的测试版未签名，运行前请确认提交来源可信。
+- Windows 分别生成 `DSP-Blueprint-beta-user-win-x64-运行编号-尝试次数.zip` 和 `DSP-Blueprint-beta-admin-win-x64-运行编号-尝试次数.zip`。标准版仍参与验证。完整解压对应测试包，保留 `_internal` 目录，参见[灰测步骤](beta.md)。两份 Beta 未签名，不含账号和本机库。
 - `windows-evidence-运行编号-尝试次数` 包含样例窗口的 PNG 截图和 `checks.json`。独立测试分支 `feat/windows-followup` 还包含 `roundtrip.json`、`design.json` 和 6 组[界面对照](design.md)。其[跨版本验证](../tools/windows_roundtrip.py)使用此分支历史中的 `0fa897d` 和本次提交，检查旧库升级、备份恢复、回滚和再次打开。原生验证失败时可查看已生成的记录，若进程过早退出请查阅对应步骤的日志。
 
 CI 不调用本机安装脚本，不改已有 `dist`，不发布 Release。仅为检出代码授予仓库内容读取权限，禁用 Git 凭据持久化，不使用仓库密钥。更新依赖时核对 [GitHub 的 Action 固定版本建议](https://docs.github.com/en/actions/reference/security/secure-use)，同步更新工作流里的完整提交 SHA 和版本注释。
@@ -27,4 +27,4 @@ CI 不调用本机安装脚本，不改已有 `dist`，不发布 Release。仅�
 2. 待本仓库成功运行一次后，在 **Settings → Rules → Rulesets** 为目标分支启用分支规则，勾选要求通过 PR 合并和 **Require status checks to pass**，添加来自 GitHub Actions 的 **Desktop CI gate**。已有分支保护也可直接添加该检查。避免给日常合并配置绕过权限。
 3. 合并前确认该检查已通过。Windows 检查失败、取消或跳过均无法通过。单独添加工作流不会自动禁止合并。参见 [GitHub 必需状态检查说明](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks)。
 
-个人 fork 的 `fix/desktop-review-12`、`feat/profile-settings` 和 `feat/windows-followup` 分支推送也会触发验证，便于首次投稿前检查。上游 PR 独立验证合并结果。工作流进入相应仓库的默认分支后，可在 **Actions → Desktop CI → Run workflow** 选择分支[手动运行](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)。
+个人 fork 的 `review/win-*` 分支会运行 Windows 验证及跨版本备份回滚，证据包含 `roundtrip.json`。原有的 `fix/desktop-review-12`、`feat/profile-settings` 和 `feat/windows-followup` 分支推送也会触发验证，便于首次投稿前检查。上游 PR 独立验证合并结果。工作流进入相应仓库的默认分支后，可在 **Actions → Desktop CI → Run workflow** 选择分支[手动运行](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)。

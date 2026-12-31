@@ -75,6 +75,7 @@ from ..rates import rate_text
 from ..sync import safe_file_name, target_path, update_local_settings
 from .api import ApiError
 from .connections import ConnectionsPage
+from .edition import admin_enabled, label as edition_label
 from .equivalent import EquivalentEdit
 from .library import LibraryPanel
 from .loading import ProfileTab, fetch_catalog, fetch_detail, fetch_profile
@@ -155,6 +156,10 @@ def open_external_url(url: str) -> bool:
 # 主窗口
 # --------------------------------------------------------------------------- #
 
+def _can_manage(user: dict | None) -> bool:
+    return admin_enabled() and permissions.is_admin(user)
+
+
 class MainWindow(QMainWindow):
     def __init__(self, api, backend, data_dir):
         super().__init__()
@@ -172,7 +177,8 @@ class MainWindow(QMainWindow):
         self.unit_pref = cfg.get("unit_pref") if cfg.get("unit_pref") in ("min", "sec") else "min"
 
         origin = _remote_origin(self)
-        self.setWindowTitle("DSP 蓝图库 · 戴森球计划蓝图管理平台 · 测试版" + (f" · {origin}" if origin else ""))
+        title = edition_label() or "戴森球计划蓝图管理平台 · 测试版"
+        self.setWindowTitle(f"DSP 蓝图库 · {title}" + (f" · {origin}" if origin else ""))
         if origin:
             server = lbl("远程库  " + origin, "muted")
             server.setObjectName("remoteOrigin")
@@ -239,10 +245,19 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError):
             self.statusBar().showMessage("单位偏好仅在本次运行生效，请检查本机配置。", 5000)
 
+    def _edition_user(self, user: dict | None) -> dict | None:
+        # 登录后，资料更新等响应也可能带回已经升为管理员的账号。
+        if user and not admin_enabled() and (permissions.is_admin(user) or user.get("role") == "admin"):
+            self.api.logout()
+            self.statusBar().showMessage("请使用 Beta 管理员端登录管理员账号。")
+            self._show_session_warning()
+            return None
+        return user
+
     def _boot_user(self) -> None:
         try:
             me = self.api.me()
-            self.user = me.get("user")
+            self.user = self._edition_user(me.get("user"))
             self.needs_setup = not _remote_origin(self) and bool(me.get("needs_setup"))
         except ApiError as exc:
             self.user = None
@@ -295,12 +310,14 @@ class MainWindow(QMainWindow):
         return self.level_names.get(lvl, permissions.DEFAULT_LEVEL_NAMES.get(lvl, str(lvl)))
 
     def set_user(self, user: dict | None) -> None:
+        user = self._edition_user(user)
         changed = (self.user or {}).get("id") != (user or {}).get("id")
+        if self._admin_window is not None and (
+                changed or not _can_manage(user) or permissions.is_top(self.user) != permissions.is_top(user)):
+            self._admin_window.close()
         if changed:
             self._trail.clear()
             if self.user:
-                if self._admin_window is not None:
-                    self._admin_window.close()
                 self.catalog_page.reset_account()
                 self.submit_page.reset_account()
                 self.settings_page._set(QWidget())
@@ -333,6 +350,8 @@ class MainWindow(QMainWindow):
         dlg.deleteLater()
         if user:
             self.set_user(user)
+            if not self.user:
+                return False
             self._show_session_warning()
             self.statusBar().showMessage("已登录：" + (user.get("display_name") or ""), 4000)
             self.refresh_current()
@@ -413,6 +432,8 @@ class MainWindow(QMainWindow):
 
     def open_admin_window(self) -> None:
         """管理端单独开窗口（只有管理员能进）。"""
+        if not admin_enabled():
+            return
         if not permissions.is_admin(self.user):
             QMessageBox.information(self, "管理端", "这个账号不是管理员。")
             return
@@ -586,7 +607,15 @@ class Sidebar(QFrame):
         tv = QVBoxLayout()
         tv.setSpacing(0)
         tv.addWidget(lbl("DSP 蓝图库", "brand"))
-        tv.addWidget(lbl("戴森球计划", "brandGame"))
+        if edition_label():
+            badge = lbl(edition_label())
+            badge.setObjectName("betaEdition")
+            badge.setAlignment(Qt.AlignCenter)
+            badge.setStyleSheet("background: #ffd47a; color: #172439; border-radius: 4px;"
+                                "font-size: 13px; font-weight: bold; padding: 2px 4px;")
+            tv.addWidget(badge)
+        else:
+            tv.addWidget(lbl("戴森球计划", "brandGame"))
         brand.addLayout(tv)
         brand.addStretch(1)
         v.addLayout(brand)
@@ -620,13 +649,12 @@ class Sidebar(QFrame):
             self.nav_buttons[key] = b
             v.addWidget(b)
 
-        self.admin_btn = QPushButton("进入管理端 →")
-        self.admin_btn.setProperty("variant", "ghost")
-        self.admin_btn.setCursor(Qt.PointingHandCursor)
-        self.admin_btn.clicked.connect(self.w.open_admin_window)
-        self.admin_btn.setVisible(False)
-        v.addSpacing(8)
-        v.addWidget(self.admin_btn)
+        self.admin_btn = None
+        if admin_enabled():
+            self.admin_btn = button("进入管理端 →", "ghost", self.w.open_admin_window)
+            self.admin_btn.hide()
+            v.addSpacing(8)
+            v.addWidget(self.admin_btn)
 
         v.addStretch(1)
 
@@ -719,8 +747,8 @@ class Sidebar(QFrame):
                 b.setProperty("active", active)
                 b.setAccessibleDescription("当前页面" if active else "")
                 polish(b).update()
-        admin = permissions.is_admin(self.w.user)
-        self.admin_btn.setVisible(bool(admin))
+        if self.admin_btn is not None:
+            self.admin_btn.setVisible(_can_manage(self.w.user))
         self._position_marker(animate=True)
 
     def refresh_user(self) -> None:
@@ -741,8 +769,8 @@ class Sidebar(QFrame):
         avatar = make_avatar_pixmap(u or {"display_name": "游"}, 84)
         avatar.setDevicePixelRatio(2)
         self.avatar_lbl.setPixmap(avatar)
-        admin = permissions.is_admin(u)
-        self.admin_btn.setVisible(bool(admin))
+        if self.admin_btn is not None:
+            self.admin_btn.setVisible(_can_manage(u))
 
 
 # --------------------------------------------------------------------------- #
@@ -1345,6 +1373,8 @@ class CatalogPage(QWidget):
             self.refresh()
 
     def open_view_manager(self) -> None:
+        if not admin_enabled():
+            return
         if not permissions.is_admin(self.w.user):
             QMessageBox.information(self, "标签管理", "标签页（筛选预设）只有管理员能改。")
             return
@@ -1855,7 +1885,7 @@ class DetailPage(QWidget):
         self.compare_button.set_blueprint(bp)
         kind = bp.get("kind") or "factory"
         me = self.w.user or {}
-        is_owner = permissions.can_edit_blueprint(me, bp)
+        is_owner = permissions.can_edit_blueprint(me, bp) and (admin_enabled() or not permissions.is_admin(me))
         host = QWidget()
         root = QHBoxLayout(host)
         root.setContentsMargins(0, 0, 8, 8)
@@ -2052,7 +2082,7 @@ class DetailPage(QWidget):
         subscribe = button(sub_txt, "ghost" if subscribed else "primary", self._toggle_subscribe)
         subscribe.setEnabled(bool(subscribed) or bp.get("status") != "hidden")
         actions.addWidget(subscribe)
-        if bp.get("status") != "hidden" or permissions.is_admin(me):
+        if bp.get("status") != "hidden" or _can_manage(me):
             shortcuts = QHBoxLayout()
             shortcuts.addWidget(button("另存为…", "ghost", self._save_as))
             if kind != "mecha":
@@ -2448,7 +2478,7 @@ class SubmitPage(QWidget):
         if not u:
             self._new_version = self._version_of = None
             self._show_login()
-        elif not (u.get("can_upload") or u.get("role") == "admin"):
+        elif not (u.get("can_upload") or (admin_enabled() and u.get("role") == "admin")):
             self._new_version = self._version_of = None
             self._show_claim()
         else:
@@ -2515,6 +2545,8 @@ class SubmitPage(QWidget):
             try:
                 r = self.w.api.post("/api/upload-invite", {"code": code.text().strip()})
                 self.w.set_user(r["user"])
+                if not self.w.user:
+                    return
                 self.w.statusBar().showMessage("上传资格开好了，可以投稿了", 5000)
                 self.refresh()
             except ApiError as exc:
@@ -3095,7 +3127,7 @@ class MePage(QWidget):
         if case_id:
             actions.addWidget(link_button("查看裁决", lambda: self.w.arbitration_page.open_case(int(case_id))))
         elif received and status in ("open", "new_version") and permissions.level_of(self.w.user) != 6:
-            if self.w.user.get("can_upload") or permissions.is_admin(self.w.user):
+            if self.w.user.get("can_upload") or _can_manage(self.w.user):
                 actions.addWidget(button("上传新版本", "primary", lambda: self.w.submit_page.start_new_version(report)))
             actions.addWidget(button("申请裁决", "ghost", lambda: self._open_arbitration(report)))
         if actions.count():
@@ -3739,6 +3771,8 @@ class WalletPage(QWidget):
         try:
             r = self.w.api.post("/api/checkin", {})
             self.w.set_user(r["user"])
+            if not self.w.user:
+                return
             QMessageBox.information(self, "签到成功", f"+{r['checkin'].get('gained', 10)} 积分，"
                                                       f"现在有 {r['checkin'].get('points', 0)} 分。")
             self.refresh()
@@ -3761,6 +3795,8 @@ class WalletPage(QWidget):
             code = item["code"]
             r = self.w.api.post("/api/shop/buy", {"code": code})
             self.w.set_user(r["user"])
+            if not self.w.user:
+                return
             self.refresh(selection=code)
             self.w.statusBar().showMessage(f"已收藏「{item['name']}」，现在可以装备了。", 4000)
         except ApiError as exc:
@@ -3770,6 +3806,8 @@ class WalletPage(QWidget):
         try:
             r = self.w.api.post("/api/shop/equip", {"code": code} if code else {"kind": kind})
             self.w.set_user(r["user"])
+            if not self.w.user:
+                return
             self.refresh()
         except ApiError as exc:
             QMessageBox.warning(self, "装扮更新失败", exc.message)
@@ -4377,6 +4415,8 @@ class SettingsPage(QWidget):
             return
         saved = r["user"]
         self.w.set_user(saved)
+        if not self.w.user:
+            return
         for field, value in zip((edit, bio, buid), self._profile_values(saved)):
             if field is not None:
                 field.setText(value)
@@ -4549,7 +4589,7 @@ class AdminPage(QWidget):
 
     def refresh(self) -> None:
         u = self.w.user
-        if not permissions.is_admin(u):
+        if not _can_manage(u):
             self.bp_request.invalidate()
             self.bp_tab_index = -1
             w = QWidget()
@@ -5212,11 +5252,13 @@ class AdminWindow(QMainWindow):
     """管理端：跟用户端分开的窗口，只有管理员能打开（蓝图编辑 + 作者管理）。"""
 
     def __init__(self, main_window: MainWindow):
+        if not _can_manage(main_window.user):
+            raise PermissionError("当前版本或账号没有管理权限。")
         super().__init__(main_window)
         self.main = main_window
         self.api = main_window.api
         self.user = main_window.user
-        self.setWindowTitle("DSP 蓝图库 · 管理端（仅管理员）")
+        self.setWindowTitle("DSP 蓝图库 · " + (edition_label() or "管理端（仅管理员）"))
         self.resize(1280, 860)
         self.setAttribute(Qt.WA_DeleteOnClose)
         self.page = AdminPage(self)

@@ -194,13 +194,20 @@ def _is_admin(u: dict | None) -> bool:
 class App:
     def __init__(self, data_dir: str | Path, *, local_enabled: bool = True, auto_sync: bool = True,
                  sync_interval: float = 20.0, web_enabled: bool = False,
-                 remote: bool = False, allow_registration: bool = False):
+                 remote: bool = False, allow_registration: bool = False, beta_until: int | None = None):
         self.data_dir = Path(data_dir).expanduser().resolve()
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.upload_dir = self.data_dir / "uploads"
         self.upload_dir.mkdir(parents=True, exist_ok=True)
         (self.data_dir / "logs").mkdir(parents=True, exist_ok=True)
         self.store = Store(self.data_dir / "dspm.db")
+        marker = self.store.get_setting("beta_until")
+        if marker is not None or beta_until is not None:
+            if (not remote or allow_registration or type(beta_until) is not int
+                    or marker != str(beta_until) or not time.time() < beta_until < 2**63):
+                raise ValueError("临时灰测库只能在原灰测期限内由专用远程服务打开。")
+        self.beta_until = beta_until
+        self.beta_instance = secrets.token_hex(16) if beta_until is not None else None
         if not self.store.get_setting("formal_release_at"):
             self.store.set_setting("formal_release_at", str(int(time.time())))
         try:
@@ -319,11 +326,17 @@ def _int_arg(args: dict, name: str, default=None):
 # 账号
 # --------------------------------------------------------------------------- #
 
+def _check_deadline(app: App) -> None:
+    if app.beta_until is not None and time.time() >= app.beta_until:
+        raise ApiError(410, "本次灰测已结束，会话已失效。")
+
+
 def _issue_session(app: App, uid: int, expected_password_hash: str | None = None) -> str:
+    _check_deadline(app)
     token = auth.new_session_token()
     app.store.create_session(
         uid, auth.remote_session_key(token) if app.remote else token,
-        ttl=auth.REMOTE_TTL if app.remote else auth.TOKEN_TTL,
+        ttl=auth.REMOTE_TTL if app.remote else auth.TOKEN_TTL, expires_by=app.beta_until,
         expected_password_hash=expected_password_hash, login=True, activate=app.local_enabled)
     return token
 
@@ -1875,12 +1888,14 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             self._check_api_request(p)
+            _check_deadline(self.server.app)
             try:
                 args = urllib.parse.parse_qs(query, max_num_fields=128)
             except ValueError as exc:
                 raise ApiError(400, "查询参数过多。") from exc
             body = self._read_body() if method in ("POST", "DELETE") else {}
             # 在收到完整内容后重新读取当前会话，避免上传期间已退出或已被撤权。
+            _check_deadline(self.server.app)
             token = self._session_key()
             user = self.server.app.store.get_user_by_session(token) if token else None
             req = {"token": token, "user": user, "args": args, "body": body, "headers": self.headers}
@@ -1900,6 +1915,7 @@ class Handler(BaseHTTPRequestHandler):
                 if identifier is not None and (len(identifier) > 19 or not 0 < int(identifier) < 2**63):
                     raise ApiError(400, "编号超出范围。")
                 result = fn(self.server.app, req, **mt.groupdict())
+                _check_deadline(self.server.app)
                 if req.get("_raw_file") is not None:
                     data, name = req["_raw_file"]
                     quoted = urllib.parse.quote(name)
@@ -1911,6 +1927,8 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 extra = []
                 if self.server.remote:
+                    if p in ("/api/me", "/api/login", "/api/register") and self.server.app.beta_instance:
+                        result["beta_instance"] = self.server.app.beta_instance
                     if p == "/api/me":
                         result.update(remote=True, needs_setup=False,
                                       allow_registration=self.server.app.allow_registration)
@@ -1972,7 +1990,7 @@ class Server(ThreadingHTTPServer):
 def create_server(data_dir, *, host: str = "127.0.0.1", port: int = DEFAULT_PORT,
                   local_enabled: bool = True, auto_sync: bool = True,
                   sync_interval: float = 20.0, web_enabled: bool = False, desktop_token: str = "",
-                  remote: bool = False, allow_registration: bool = False) -> Server:
+                  remote: bool = False, allow_registration: bool = False, beta_until: int | None = None) -> Server:
     if allow_registration and not remote:
         raise ValueError("--allow-registration 仅用于 --remote。")
     if remote:
@@ -1981,7 +1999,7 @@ def create_server(data_dir, *, host: str = "127.0.0.1", port: int = DEFAULT_PORT
         host = "127.0.0.1"
     app = App(data_dir, local_enabled=local_enabled, auto_sync=auto_sync,
               sync_interval=sync_interval, web_enabled=web_enabled, remote=remote,
-              allow_registration=allow_registration)
+              allow_registration=allow_registration, beta_until=beta_until)
     if remote and not any(_is_admin(user) for user in app.store.list_users()):
         raise ValueError("远程服务需要已有管理员，请先在服务器运行 init-admin。")
     return Server((host, port), app, desktop_token=desktop_token)

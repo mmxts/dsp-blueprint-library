@@ -661,7 +661,7 @@ class Store:
 
     def create_session(self, user_id: int, token: str, ttl: int = 30 * 24 * 3600, *,
                        expected_password_hash: str | None = None, login: bool = False,
-                       activate: bool = True) -> None:
+                       activate: bool = True, expires_by: int | None = None) -> None:
         """密码校验后可能已发生改密。签发会话、认领作者和切换同步账号需原子提交。"""
         with self.conn() as c:
             c.execute("BEGIN IMMEDIATE")
@@ -669,6 +669,10 @@ class Store:
             if not user or (expected_password_hash is not None and user[0] != expected_password_hash):
                 raise StoreError("账号或密码已变化，请重新登录。")
             now = _now()
+            if expires_by is not None:
+                ttl = min(ttl, expires_by - now)
+                if ttl <= 0:
+                    raise StoreError("本次灰测已结束。")
             c.execute("DELETE FROM sessions WHERE expires_at <= ?", (now,))
             can_sync = bool(activate and user["level"] != 6)
             c.execute(

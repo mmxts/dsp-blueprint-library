@@ -14,6 +14,8 @@ import urllib.request
 from pathlib import Path
 
 from ..bpcheck import MAX_TEXT_BYTES
+from ..permissions import is_admin
+from .edition import admin_enabled, edition
 
 
 def normalize_server_url(value: str) -> str:
@@ -69,6 +71,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 class ApiClient:
     def __init__(self, base_url: str, cookie_path: str | None = None, *,
                  desktop_token: str = "", remote: bool = False):
+        if not remote and edition() != "standard":
+            raise ValueError("Beta 版只能连接远程服务。")
         if remote and (cookie_path is not None or desktop_token):
             raise ValueError("远程模式不能复用本机登录文件或桌面令牌。")
         self.remote = remote
@@ -76,6 +80,7 @@ class ApiClient:
         self.base = normalize_server_url(base_url) if remote else base_url.rstrip("/")
         self._origin = self.base
         self._remote_token = ""
+        self._beta_instance: str | None = None  # None 尚未识别，空串为普通库。
         self._service = "远程服务" if remote else "本地服务"
         self.cookie_path = cookie_path
         self._desktop_token = desktop_token
@@ -97,6 +102,11 @@ class ApiClient:
             if (not request.full_url.startswith(self._origin + "/api/")
                     or path == "/api/setup" or path.startswith(("/api/local/", "/api/update/"))):
                 raise ApiError("远程模式不提供此操作。", 403)
+            if not admin_enabled():
+                # 当前 API 的可变参数只在查询串或正文中编码，路径本身应无转义或相对段。
+                if (not re.fullmatch(r"/api/[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", path)
+                        or path.split("/")[2].lower() == "admin"):
+                    raise ApiError("Beta 用户端不提供此操作。", 403)
             request.add_unredirected_header("X-DSPM-Remote", "1")
             if self._remote_token and path not in ("/api/login", "/api/register"):
                 request.add_unredirected_header("Authorization", "Bearer " + self._remote_token)
@@ -130,19 +140,45 @@ class ApiClient:
             message = message[:1000].replace("<", "＜").replace(">", "＞")
         return ApiError(message, error.code, result)
 
-    def _remote_result(self, path: str, result) -> dict:
+    def _reject_session(self, session: str, message: str) -> None:
+        # 不把被拒绝的令牌交给同时运行的其他请求，延迟的 me 也只能注销原会话。
+        if session:
+            if session == self._remote_token:
+                self._remote_token = ""
+            denied = ApiClient(self.base, remote=True)
+            denied._remote_token = session
+            denied.close()
+            message += denied.session_warning
+        raise ApiError(message, 403)
+
+    def _remote_result(self, path: str, result, session: str = "") -> dict:
         if not isinstance(result, dict):
             raise ApiError("远程服务返回的数据格式有误。")
         if path == "/api/me":
             if result.get("remote") is not True:
                 raise ApiError("目标服务未开启远程桌面模式。")
             self.allow_registration = result.get("allow_registration") is True
-        if path in ("/api/login", "/api/register"):
+        login = path in ("/api/login", "/api/register")
+        if login:
             token = result.pop("token", "")
             if (not isinstance(result.get("user"), dict) or not isinstance(token, str)
                     or not re.fullmatch(r"[A-Za-z0-9_-]{43}", token)):
                 raise ApiError("远程登录失败，未收到有效会话。")
-            self._remote_token = token
+            session = token
+        if login or path == "/api/me":
+            instance = result.get("beta_instance", "")
+            if "beta_instance" in result and (
+                    not isinstance(instance, str) or not re.fullmatch("[a-f0-9]{32}", instance)):
+                self._reject_session(session, "服务器返回的灰测实例编号无效。")
+            if self._beta_instance is not None and instance != self._beta_instance:
+                self._reject_session(session, "灰测服务器已更换，请关闭并重新打开窗口。")
+            self._beta_instance = instance
+            user = result.get("user")
+            if (not admin_enabled() and isinstance(user, dict)
+                    and (is_admin(user) or user.get("role") == "admin")):
+                self._reject_session(session, "请使用 Beta 管理员端登录管理员账号。")
+        if login:
+            self._remote_token = session
         return result
 
     def save_cookies(self) -> None:
@@ -191,7 +227,10 @@ class ApiClient:
                 result = json.loads(raw.decode("utf-8"))
             except (ValueError, RecursionError) as exc:
                 raise ApiError(f"{self._service}返回的数据不完整，请刷新后重试。") from exc
-            return self._remote_result(path, result) if self.remote else result
+            if self.remote:
+                session = req.get_header("Authorization", "").removeprefix("Bearer ")
+                return self._remote_result(urllib.parse.urlsplit(req.full_url).path, result, session)
+            return result
         if self.remote:
             raise ApiError("服务器未返回远程桌面 API 数据，请检查地址和网关设置。")
         return raw.decode("utf-8", "replace")

@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QScrollArea, QVBoxLay
 
 from .navigation import restore_after_layout
 from .tasks import LatestRequest
-from .widgets import (ElidedLabel, button, lbl, link_button, make_avatar_pixmap, set_scroll_content,
+from .widgets import (ElidedLabel, button, lbl, page_back_button, make_avatar_pixmap, set_scroll_content,
                       sponsor_name_html)
 
 
@@ -25,8 +25,7 @@ class ConnectionsPage(QWidget):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(28, 16, 28, 16)
         layout.setSpacing(12)
-        self.back_button = link_button("← 返回我的主页", window.go_back)
-        self.back_button.setToolTip("返回上一个页面（Alt+←）")
+        self.back_button = page_back_button(window.go_back, "我的主页")
         layout.addWidget(self.back_button, 0, Qt.AlignLeft)
         heading = QHBoxLayout()
         self.title = lbl("", "h1")

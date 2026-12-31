@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 from PySide6.QtCore import QSignalBlocker, QThreadPool, Qt, QTimer, qVersion
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea
+from PySide6.QtWidgets import QApplication, QFileDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QScrollArea
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -128,15 +128,29 @@ def sample_connections(store, uid):
 
 def exercise(window, uid, people, output, shell_links, checks):
     dialogs = []
+    expected_dialog = None
+    screenshot = None
+    observed = []
 
-    def dismiss_error():
+    def inspect_dialog():
         for widget in QApplication.topLevelWidgets():
-            if isinstance(widget, QMessageBox) and widget.isVisible():
-                dialogs.append(widget.windowTitle())
+            if not isinstance(widget, (QMessageBox, QFileDialog)) or not widget.isVisible():
+                continue
+            try:
+                if widget.windowTitle() != expected_dialog:
+                    dialogs.append(widget.windowTitle())
+                elif isinstance(widget, QFileDialog):
+                    # 只核对实际打开的目录，文件选择器含系统路径，不保存其截图。
+                    observed.append(Path(widget.directory().absolutePath()))
+                elif screenshot and widget.grab().save(str(output / screenshot)):
+                    observed.append(widget.text())
+                else:
+                    dialogs.append("Rules screenshot failed")
+            finally:
                 widget.reject()
 
     guard = QTimer(window)
-    guard.timeout.connect(dismiss_error)
+    guard.timeout.connect(inspect_dialog)
     guard.start(100)
 
     def ready(page):
@@ -174,6 +188,18 @@ def exercise(window, uid, people, output, shell_links, checks):
         QTest.mouseClick(widget, Qt.LeftButton)
         QTest.qWait(30)
         require(not dialogs, f"Unexpected dialog: {dialogs}")
+
+    def open_dialog(button, title, image=None):
+        nonlocal expected_dialog, screenshot
+        screenshot = image
+        observed.clear()
+        expected_dialog = title
+        try:
+            click(button)
+            require(len(observed) == 1, f"Expected one dialog: {title}")
+            return observed[0]
+        finally:
+            expected_dialog = None
 
     def snapshot(name):
         with ExitStack() as restore:
@@ -352,6 +378,33 @@ def exercise(window, uid, people, output, shell_links, checks):
     path, = (x for x in fields.findChildren(QLineEdit) if x.accessibleName() == "订阅目标目录")
     require(path.isReadOnly() and path.toolTip() == path.text(), "Subscription destination not readable")
     snapshot("06-equivalent-detail")
+    copy_dir = fields.findChild(QPushButton, "copySyncDirectory")
+    require(copy_dir is not None and path.text(), "Missing sync path or copy button")
+    if shell_links:
+        click(copy_dir)
+        require(QApplication.clipboard().text() == path.text(), "Incomplete sync path in clipboard")
+        checks.append("clipboard-sync-directory")
+    else:
+        reach(copy_dir)
+    hints = [x for x in fields.findChildren(QLabel) if x.isVisible()]
+    retry = next((x for x in hints if "自动同步失败" in x.text()), None)
+    require(any("修改同步地址" in x.text() for x in hints) and retry is not None, "Missing sync instructions")
+    window.detail_page.scroll.ensureWidgetVisible(retry)
+    snapshot("06-sync-directory")
+    back = window.detail_page.back_button
+    require("返回蓝图广场" in back.text() and back.height() >= 42 and back.width() >= 158,
+            "Missing prominent return button")
+    click(back)
+    ready(catalog)
+    require(combo.currentData() == "42", "Returning lost the sphere filter")
+    checks.append("return-to-filtered-catalog")
+
+    click(sidebar.nav_buttons["submit"])
+    ready(window.submit_page)
+    snapshot("06-submit")
+    folder = open_dialog("选择文件…", "选择蓝图文件")
+    require(folder.samefile(window.data_dir.parent / "game" / "Blueprint"), "Wrong initial blueprint directory")
+    checks.append("submit-current-directory")
 
     author, reporter = people["following"].values()
     judge = next(iter(people["followers"].values()))
@@ -370,6 +423,10 @@ def exercise(window, uid, people, output, shell_links, checks):
     ready(court)
     require(court.case_id == cid and court.cases[cid]["comment_count"] == 1, "Missing case discussion")
     snapshot("07-arbitration")
+    rules = open_dialog("评审规则", "评审规则", "07-rules.png")
+    require(all(term in rules for term in ("文明交流", "禁止辱骂", "参与争吵", "封禁")),
+            "Missing conduct rules or consequences")
+    checks.append("07-rules")
     bar = court.scroll.verticalScrollBar()
     bar.setValue(bar.maximum())
     snapshot("07-discussion")
@@ -521,6 +578,8 @@ def main():
     if args.shell_links and os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted":
         parser.error("--shell-links requires a disposable GitHub-hosted runner")
     args.output.mkdir(parents=True, exist_ok=True)
+    # Windows 的系统文件选择器会暂停 Qt 定时器。只让验证进程使用可自动检查和关闭的 Qt 对话框。
+    QApplication.setAttribute(Qt.AA_DontUseNativeDialogs)
     app = QApplication([])
     apply_theme(app)
     report = {"system": platform.system(), "python": platform.python_version(),

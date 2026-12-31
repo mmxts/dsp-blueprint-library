@@ -85,6 +85,12 @@ def button(text: str, variant: str | None = None, on_click=None, tip: str | None
     return b
 
 
+def page_back_button(on_click, label: str = "蓝图广场") -> QPushButton:
+    back = button(f"← 返回{label}", "back", on_click, "返回上一个页面（Alt+←）")
+    back.setMinimumSize(158, 42)
+    return back
+
+
 def link_button(text: str, on_click=None) -> QPushButton:
     b = button(text, "link", on_click)
     b.setCursor(Qt.PointingHandCursor)

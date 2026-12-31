@@ -96,6 +96,7 @@ from .widgets import (
     lbl,
     login_label,
     link_button,
+    page_back_button,
     literal_text,
     make_alien_pixmap,
     make_avatar_pixmap,
@@ -1657,6 +1658,9 @@ def _save_blueprint_as(page, bp_id: int, bp: dict, caption: str) -> None:
                   lambda _: page.w.statusBar().showMessage("已保存：" + path, 5000))
 
 
+SYNC_HINT = "订阅后会自动进行同步，如果自动同步失败可以尝试点击此按钮进行手动同步。"
+
+
 class DetailPage(QWidget):
     def __init__(self, window: MainWindow):
         super().__init__()
@@ -1673,8 +1677,7 @@ class DetailPage(QWidget):
         v.setContentsMargins(28, 16, 28, 16)
         v.setSpacing(8)
         top = QHBoxLayout()
-        self.back_button = link_button("← 返回蓝图广场", self.w.go_back)
-        self.back_button.setToolTip("返回上一个页面（Alt+←）")
+        self.back_button = page_back_button(self.w.go_back)
         top.addWidget(self.back_button)
         top.addStretch(1)
         self.favorite_button = button("☆ 收藏", "ghost", self._favorite, "只保存到当前账号，不扣积分")
@@ -2120,6 +2123,8 @@ class DetailPage(QWidget):
         lc.addWidget(lbl("远程订阅" if remote else "本机同步", "h2"))
         if remote:
             lc.addWidget(lbl("订阅保存在服务器。请手动另存蓝图或复制蓝图码，订阅不会写入游戏目录。", "muted", wrap=True))
+        elif local and local.get("enabled") and not (local.get("location") or {}).get("blueprint_dir"):
+            lc.addWidget(lbl("未找到蓝图目录，请在「设置」中指定。", "err", wrap=True))
         elif local and local.get("enabled"):
             folder = target_path(bp, local["location"]["blueprint_dir"]).parent
             path = QLineEdit(str(folder))
@@ -2128,7 +2133,18 @@ class DetailPage(QWidget):
             path.setToolTip(literal_text(str(folder)))
             path.setCursorPosition(0)
             path.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
-            lc.addWidget(path)
+
+            def copy_directory():
+                QApplication.clipboard().setText(str(folder))
+                self.w.statusBar().showMessage("已复制订阅目标目录", 3000)
+
+            directory = QHBoxLayout()
+            directory.addWidget(path, 1)
+            copy_button = button("复制目录", "ghost", copy_directory, "复制完整的订阅目标目录")
+            copy_button.setObjectName("copySyncDirectory")
+            directory.addWidget(copy_button)
+            lc.addLayout(directory)
+            lc.addWidget(lbl("修改同步地址请在「设置」中进行设置。", "muted", wrap=True))
             report = local.get("last_sync") or {}
             if any(x["id"] == bp["id"] for x in report.get("missing_source", [])):
                 lc.addWidget(lbl("上次同步时未找到原件，请检查蓝图库。", "err", wrap=True))
@@ -2145,6 +2161,7 @@ class DetailPage(QWidget):
             row.addWidget(button("立即同步订阅", "ghost", lambda: _sync_library(self.w)))
             row.addStretch(1)
             lc.addLayout(row)
+            lc.addWidget(lbl(SYNC_HINT, "muted", wrap=True))
         else:
             lc.addWidget(lbl("本机功能没开。", "muted", wrap=True))
         right.addWidget(loc_card)
@@ -2756,7 +2773,25 @@ class SubmitPage(QWidget):
             draft.changed()
 
         def pick_file() -> None:
-            path, _ = QFileDialog.getOpenFileName(self, "选择蓝图文件", "",
+            directory = ""
+            if not _remote_origin(self.w) and getattr(self.w.backend, "local_enabled", False):
+                from ..sync import get_locations
+
+                try:
+                    location = get_locations(self.w.data_dir, strict=True)
+                    root = Path(location["blueprint_dir"])
+                    preferred = {
+                        "dyson_sphere": root.parent / "DysonBluePrint",
+                        "mecha": root.parent / "Customize" / "Mecha",
+                    }.get(kind_combo.currentData())
+                    if preferred and preferred.is_dir():
+                        directory = str(preferred)
+                    elif location["exists"]:
+                        directory = str(root)
+                except (OSError, ValueError):
+                    # 目录未挂载或配置损坏时，仍允许从其他位置选文件。
+                    pass
+            path, _ = QFileDialog.getOpenFileName(self, "选择蓝图文件", directory,
                                                   "蓝图文件 (*.txt *.mecha);;所有文件 (*)")
             if path:
                 load_file(path)
@@ -3139,8 +3174,7 @@ class ProfilePage(QWidget):
         self.area.setContentsMargins(28, 16, 28, 16)
         self.area.setSpacing(8)
         top = QHBoxLayout()
-        self.back_button = link_button("← 返回蓝图广场", self.w.go_back)
-        self.back_button.setToolTip("返回上一个页面（Alt+←）")
+        self.back_button = page_back_button(self.w.go_back)
         top.addWidget(self.back_button)
         top.addStretch(1)
         self.area.addLayout(top)
@@ -3798,7 +3832,7 @@ class ArbitrationPage(QWidget):
         self.count = lbl("", "muted")
         head.addWidget(self.count)
         head.addStretch(1)
-        head.addWidget(link_button("评审规则", self._rules))
+        head.addWidget(button("评审规则", on_click=self._rules, tip="查看发言规范、投票和结案规则"))
         head.addWidget(button("刷新", "ghost", self.refresh))
         column.addLayout(head)
 
@@ -3826,9 +3860,10 @@ class ArbitrationPage(QWidget):
     def _rules(self) -> None:
         QMessageBox.information(
             self, "评审规则",
+            "请文明交流，围绕蓝图和证据讨论。禁止辱骂、人身攻击等不当言论。参与争吵或其他违规行为可能导致账号被封禁。\n\n"
             "请依据被举报原版判断，新版用于对照。作者和举报人可参与讨论，不能为本案投票。\n\n"
             "评审持续 48 小时。每人一票，截止前可改。风纪委员每人计 10 票，其他评审每人计 1 票。\n\n"
-            "至少 11 人投票才比较双方加权票数，人数不足或平票则流局。管理员可按已有票数提前结案。\n\n"
+            "到期时不足 11 人投票则流局。管理员可提前结案，无人投票则流局。其余情况比较双方加权票数，平票则流局。\n\n"
             "讨论和投票理由公开展示，讨论不计票。结案后仅供查阅。")
 
     def reset_account(self) -> None:
@@ -4242,6 +4277,7 @@ class SettingsPage(QWidget):
             row.addWidget(link_button("查看上次同步结果", lambda: self._saved_report(report)))
         row.addStretch(1)
         info.addLayout(row)
+        info.addWidget(lbl(SYNC_HINT, "muted", wrap=True))
         return sync
 
     def _saved_report(self, report: dict) -> None:

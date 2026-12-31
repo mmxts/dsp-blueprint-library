@@ -190,6 +190,13 @@ QPushButton[variant="link"] {
     color: #74d8c7; padding: 2px 0 1px; text-align: left; border-radius: 3px;
 }
 QPushButton[variant="link"]:hover { color: #adefdf; }
+QPushButton[variant="back"] {
+    background: #133b42; color: #a5f4e4; border: 1px solid #488f8c;
+    font-size: 16px; font-weight: 600; padding: 8px 18px;
+}
+QPushButton[variant="back"]:hover { background: #195157; color: #e0fff7; border-color: #74d8c7; }
+QPushButton[variant="back"]:pressed { background: #0b2a33; }
+QPushButton[variant="back"]:focus { border-color: #d6fff7; }
 QPushButton[variant="danger"] { background: transparent; border: 1px solid rgba(255,123,123,.4); color: #ff9b9b; }
 QPushButton[variant="danger"]:hover { background: rgba(255,123,123,.1); }
 QPushButton[variant="danger"]:pressed { background: #4f3038; }
@@ -220,7 +227,7 @@ QPushButton[variant="link"]:focus { color: #d6fff7; background: #12424b; border-
 QPushButton[variant="primary"]:focus, QPushButton[variant="gold"]:focus { border-color: #ffffff; }
 QPushButton[star="true"]:focus, QPushButton[sweat="true"]:focus { background: #215866; }
 QPushButton:disabled, QPushButton[variant="primary"]:disabled, QPushButton[variant="gold"]:disabled,
-QPushButton[variant="ghost"]:disabled, QPushButton[variant="danger"]:disabled,
+QPushButton[variant="back"]:disabled, QPushButton[variant="ghost"]:disabled, QPushButton[variant="danger"]:disabled,
 QPushButton[filter="true"]:disabled { color: #78929c; border-color: #263d46; background: #0b1c24; }
 QPushButton[variant="link"]:disabled { color: #78929c; background: transparent; border-color: transparent; }
 

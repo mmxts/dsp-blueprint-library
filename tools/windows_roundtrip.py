@@ -104,7 +104,11 @@ def upgrade(root):
     db.update_blueprint(sphere["id"], dyson_equivalent=77)
     report = db.create_report(db.get_user(2), sphere["id"], "样例反馈")
     case = db.create_arbitration(report["id"], db.get_user(1), "样例申诉")
-    db.comment_arbitration(case["id"], 3, "样例讨论")
+    from dspm import discussion
+
+    msg = db.comment_arbitration(case["id"], 3, "样例讨论")
+    discussion.report(db, 2, case["id"], "comment", msg["id"], 1, "样例举报")
+    discussion.set_block(db, 2, 3, True)
     db.ensure_shop_items()
     price = next(it["price"] for it in db.list_shop_items() if it["code"] == "border_gold")
     db.add_points(1, price + 17)
@@ -130,7 +134,12 @@ def final_check(root):
         db, sphere = verify(root / ("restored-old" if restored else "upgraded"), restored=restored)
         assert sphere["title"] == ("单层--42" if restored else "旧版改名--99")
         assert (sphere["dyson_equivalent"], sphere["dyson_equivalent_source"]) == (77, "manual")
+        from dspm import discussion
+
         case, = db.list_arbitration_cases()
+        assert not db.list_arbitration_comments(case["id"], viewer_id=2)["items"]
+        evidence, = discussion.reports(db, 1, None)["items"]
+        assert (evidence["text"], evidence["reason"]) == ("样例讨论", "样例举报")
         comment, = db.list_arbitration_comments(case["id"])["items"]
         assert (comment["user_id"], comment["text"], case["juror_count"]) == (3, "样例讨论", 0)
         user = db.get_user(1)
@@ -162,6 +171,7 @@ def main():
             subprocess.run([sys.executable, "-I", "-B", "-X", "utf8", "-c", runner, str(SCRIPT), step, str(root)],
                            cwd=src, env=env, check=True, timeout=90)
     result = {"complete": True, "baseline": BASELINE, "passed": [
+        "裁决庭举报证据和黑名单保留",
         "旧库副本升级和标题当量回填", "新版恢复旧备份，旧版打开新版库并恢复新备份",
         "旧版改名保留手填当量", "订阅、关注、收藏、讨论、积分与装扮保留",
         "恢复后无会话、历史或本机配置", "五份原件逐字节一致，SQLite 完整性检查通过",

@@ -364,7 +364,7 @@ def exercise(window, uid, people, output, shell_links, checks):
                                     "标注产量按满级增产剂计算，未喷涂时会低于标注值。")
     cid = case["id"]
     store.vote_arbitration(cid, store.get_user(judge), 1, "复测后确认原说明里缺少增产条件。")
-    store.comment_arbitration(cid, reporter, "已补测，切换增产剂后达到标注产量。")
+    comment = store.comment_arbitration(cid, reporter, "已补测，切换增产剂后达到标注产量。")
     court = window.arbitration_page
     court.open_case(cid)
     ready(court)
@@ -377,6 +377,44 @@ def exercise(window, uid, people, output, shell_links, checks):
     require(any(x.isVisible() and "复测后确认" in x.text() for x in court.scroll.widget().findChildren(QLabel)),
             "Vote reasons did not open")
     snapshot("07-votes")
+
+    def visit_speaker(kind, target, user, part):
+        key = f"discussion{part}_{kind}_{target}"
+        entry = court.scroll.widget().findChild(QPushButton, key)
+        require(entry is not None, f"Missing speaker link: {key}")
+        click(entry)
+        ready(profile)
+        require(profile.uid == user, "Opened the wrong speaker")
+        snapshot(f"07-{kind}-profile")
+        click(profile.back_button)
+        ready(court)
+        returned = court.scroll.widget().findChild(QPushButton, key)
+        require(court.case_id == cid and returned is not None and returned.isVisible(),
+                "Lost the case or discussion tab on return")
+
+    visit_speaker("vote", judge, judge, "Author")
+    click("案件讨论")
+    visit_speaker("comment", comment["id"], reporter, "Avatar")
+    checks.append("discussion-speakers-and-back")
+
+    from dspm.desktop.discussion_reports import DiscussionReports
+
+    reported = window.api.post(f"/api/arbitration/{cid}/report", {
+        "kind": "comment", "target_id": comment["id"], "revision": 1,
+        "expected_user_id": uid, "reason": "样例举报，核对发言快照。"})
+    review = DiscussionReports(window.api, uid, window)
+    review.show()
+    deadline = time.monotonic() + 12
+    while review.request.loading and time.monotonic() < deadline:
+        QApplication.processEvents()
+        time.sleep(0.01)
+    QTest.qWait(80)
+    require(len(review.items) == 1 and review.items[0]["id"] == reported["id"]
+            and "已补测" in review.items[0]["text"], "Missing moderation evidence")
+    require(review.grab().save(str(output / "07-moderation.png")), "Moderation screenshot failed")
+    review.reject()
+    review.deleteLater()
+    checks.append("07-moderation")
     store.admin_close_arbitration(cid)
     court.open_case(cid)
     ready(court)

@@ -173,6 +173,8 @@ def expire_unclaimed_authors(store, now: int | None = None) -> dict:
             " AND NOT EXISTS (SELECT 1 FROM reports WHERE reporter_id=users.id)"
             " AND NOT EXISTS (SELECT 1 FROM arbitration_votes WHERE user_id=users.id)"
             " AND NOT EXISTS (SELECT 1 FROM arbitration_comments WHERE user_id=users.id)"
+            " AND NOT EXISTS (SELECT 1 FROM discussion_blocks WHERE owner_id=users.id)"
+            " AND NOT EXISTS (SELECT 1 FROM discussion_reports WHERE reporter_id=users.id)"
             " AND COALESCE(points,0)=0 AND COALESCE(author_points,0)=0"
             " AND COALESCE(last_checkin_day,'')=''").fetchall()
         ids = [int(r["id"]) for r in rows]

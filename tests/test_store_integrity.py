@@ -35,6 +35,15 @@ class StoreIntegrityTest(unittest.TestCase):
         self.assertFalse(upgraded.get_user(self.reader)["can_upload"])
         self.assertEqual(upgraded.get_blueprint(self.bid)["author_id"], self.owner)
 
+    def test_blocking_a_speaker_is_account_activity(self):
+        from dspm import discussion
+
+        self.db.update_user(self.owner, is_author=1)
+        self.db.set_setting("formal_release_at", "1")
+        discussion.set_block(self.db, self.owner, self.reader, True)
+        self.assertEqual(authors.expire_unclaimed_authors(self.db)["ids"], [])
+        self.assertIsNotNone(self.db.get_user(self.owner))
+
     def test_expiry_leaves_admin_activity_and_unbound_names_alone(self):
         admin = self.db.create_user("staff", "unused", "管理员", level=2, is_author=1)
         paid = self.db.create_user("paid", "unused", "有余额", is_author=1)

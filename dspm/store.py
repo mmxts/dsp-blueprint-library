@@ -191,6 +191,7 @@ CREATE TABLE IF NOT EXISTS arbitration_votes (
     user_level     INTEGER NOT NULL DEFAULT 5,
     created_at     INTEGER NOT NULL,
     updated_at     INTEGER NOT NULL,
+    revision       INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (case_id, user_id)
 );
 CREATE TABLE IF NOT EXISTS arbitration_comments (
@@ -205,6 +206,30 @@ CREATE TABLE IF NOT EXISTS arbitration_comments (
     UNIQUE (case_id, user_id, request_id)
 );
 CREATE INDEX IF NOT EXISTS idx_arbitration_comments_case ON arbitration_comments(case_id, id);
+CREATE TABLE IF NOT EXISTS discussion_blocks (
+    owner_id   INTEGER NOT NULL,
+    target_id  INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (owner_id, target_id)
+);
+CREATE TABLE IF NOT EXISTS discussion_reports (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    case_id     INTEGER NOT NULL,
+    kind        TEXT NOT NULL CHECK(kind IN ('comment', 'vote')),
+    target_id   INTEGER NOT NULL,
+    revision    INTEGER NOT NULL,
+    user_id     INTEGER NOT NULL,
+    user_name   TEXT NOT NULL,
+    text        TEXT NOT NULL,
+    reporter_id INTEGER NOT NULL,
+    reason      TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'open' CHECK(status IN ('open', 'resolved', 'dismissed')),
+    handled_by  INTEGER,
+    handled_at  INTEGER,
+    UNIQUE (case_id, kind, target_id, revision, reporter_id)
+);
+CREATE INDEX IF NOT EXISTS idx_discussion_reports_open ON discussion_reports(status, id);
 CREATE TABLE IF NOT EXISTS tag_views (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     name       TEXT NOT NULL,
@@ -471,6 +496,8 @@ class Store:
                 c.execute(f"ALTER TABLE arbitration_cases ADD COLUMN {col} {ddl}")
         c.execute("UPDATE arbitration_cases SET status='voting', deadline_at=created_at+172800"
                   " WHERE status='open' AND deadline_at=0")
+        if "revision" not in {r[1] for r in c.execute("PRAGMA table_info(arbitration_votes)")}:
+            c.execute("ALTER TABLE arbitration_votes ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
         # v0.4：允许打 0 星（原来 CHECK 只让 1~5）
         rs = c.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name='ratings'").fetchone()
         if rs and "BETWEEN 0 AND 5" not in (rs[0] or ""):
@@ -1306,24 +1333,32 @@ class Store:
                      (appeal_text or "").strip()[:2000], "voting", now, now + self.ARB_VOTE_SECONDS))
                 cid = int(cur.lastrowid)
                 c.execute("UPDATE reports SET status='arbitration' WHERE id=?", (report_id,))
-        return self.get_arbitration_case(cid) or {}
+        return self.get_arbitration_case(cid, viewer_id=actor["id"]) or {}
 
+    # 与列表复用同一可见性条件，避免分页、顶部计数或刷新后的结果不一致。
+    _VISIBLE_COMMENTS = (
+        " AND msg.text<>'' AND NOT EXISTS (SELECT 1 FROM discussion_blocks x"
+        " WHERE x.owner_id=? AND x.target_id=msg.user_id)")
     _ARB_CASE_SQL = (
         "SELECT a.*, b.title AS blueprint_title, b.author_name AS blueprint_author,"
         " nb.title AS new_blueprint_title, r.reason AS report_reason,"
         " r.detail AS report_detail, r.reporter_id AS reporter_id, r.reporter_name AS reporter_name,"
-        " (SELECT COUNT(*) FROM arbitration_comments WHERE case_id=a.id) AS comment_count"
+        " (SELECT COUNT(*) FROM arbitration_comments msg WHERE msg.case_id=a.id"
+        + _VISIBLE_COMMENTS + ") AS comment_count"
         " FROM arbitration_cases a LEFT JOIN blueprints b ON b.id=a.blueprint_id"
         " LEFT JOIN blueprints nb ON nb.id=a.new_blueprint_id"
         " LEFT JOIN reports r ON r.id=a.report_id")
 
     @staticmethod
-    def _arb_case_dict(c, row) -> dict:
+    def _arb_case_dict(c, row, viewer_id) -> dict:
         d = dict(row)
         votes = [dict(v) for v in c.execute(
-            "SELECT v.*, COALESCE(u.sponsor_since,0)>0 AS sponsor_active FROM arbitration_votes v"
-            " LEFT JOIN users u ON u.id=v.user_id WHERE v.case_id=? ORDER BY v.created_at, v.user_id",
-            (d["id"],)).fetchall()]
+            "SELECT v.case_id,v.user_id,v.vote,v.weight,v.user_name,v.user_level,v.created_at,"
+            " v.updated_at,v.revision,CASE WHEN x.target_id IS NULL THEN v.comment ELSE '' END AS comment,"
+            " COALESCE(u.sponsor_since,0)>0 AS sponsor_active FROM arbitration_votes v"
+            " LEFT JOIN users u ON u.id=v.user_id"
+            " LEFT JOIN discussion_blocks x ON x.owner_id=? AND x.target_id=v.user_id"
+            " WHERE v.case_id=? ORDER BY v.created_at, v.user_id", (viewer_id, d["id"]))]
         for v in votes:
             v["sponsor_active"] = bool(v["sponsor_active"])
         d["votes"] = votes
@@ -1332,23 +1367,23 @@ class Store:
         d["ok_weight"] = sum(int(v.get("weight") or 1) for v in votes if int(v["vote"]) < 0)
         return d
 
-    def get_arbitration_case(self, case_id: int) -> dict | None:
+    def get_arbitration_case(self, case_id: int, *, viewer_id: int | None = None) -> dict | None:
         self.settle_due_arbitrations()
         with self.conn() as c:
             c.execute("BEGIN")
-            row = c.execute(self._ARB_CASE_SQL + " WHERE a.id=?", (case_id,)).fetchone()
+            row = c.execute(self._ARB_CASE_SQL + " WHERE a.id=?", (viewer_id, case_id)).fetchone()
             if not row:
                 return None
-            return self._arb_case_dict(c, row)
+            return self._arb_case_dict(c, row, viewer_id)
 
-    def list_arbitration_cases(self) -> list[dict]:
+    def list_arbitration_cases(self, *, viewer_id: int | None = None) -> list[dict]:
         self.settle_due_arbitrations()
         with self.conn() as c:
             c.execute("BEGIN")
             rows = c.execute(self._ARB_CASE_SQL +
                 " ORDER BY CASE WHEN a.status='voting' THEN 0 ELSE 1 END,"
-                " a.created_at DESC, a.id DESC").fetchall()
-            return [self._arb_case_dict(c, r) for r in rows]
+                " a.created_at DESC, a.id DESC", (viewer_id,)).fetchall()
+            return [self._arb_case_dict(c, r, viewer_id) for r in rows]
 
     def _finish_arbitration(self, c, d, *, minimum: int) -> None:
         votes = [dict(v) for v in c.execute(
@@ -1392,14 +1427,15 @@ class Store:
             raise StoreError("这个裁决已经结束了。")
         return case
 
-    def admin_close_arbitration(self, case_id: int) -> dict:
+    def admin_close_arbitration(self, case_id: int, *, viewer_id: int | None = None) -> dict:
         """管理员立即结案（测试/人工介入用）——按现有票数，哪怕不满 11 人。"""
         self.settle_due_arbitrations()
         with self.conn() as c:
             self._finish_arbitration(c, self._voting_case(c, case_id), minimum=1)
-        return self.get_arbitration_case(case_id) or {}
+        return self.get_arbitration_case(case_id, viewer_id=viewer_id) or {}
 
-    def vote_arbitration(self, case_id: int, user: dict, vote: int, comment: str = "") -> dict:
+    def vote_arbitration(self, case_id: int, user: dict, vote: int, comment: str = "",
+                         *, expected_revision: int | None = None) -> dict:
         if type(vote) is not int or vote not in (1, -1):
             raise StoreError("vote 只能是 1（有问题）或 -1（没问题）。")
         self.settle_due_arbitrations()
@@ -1416,6 +1452,11 @@ class Store:
             lvl = level_of(dict(voter))
             if lvl == 6:
                 raise StoreError("游客账号不能投票。")
+            if expected_revision is not None:
+                old = c.execute("SELECT revision FROM arbitration_votes WHERE case_id=? AND user_id=?",
+                                (case_id, user["id"])).fetchone()
+                if type(expected_revision) is not int or expected_revision != (old[0] if old else 0):
+                    raise VersionConflict("投票或理由已变化，请刷新后再试。")
             weight = 10 if lvl == 3 else 1
             now = _now()
             c.execute(
@@ -1423,10 +1464,10 @@ class Store:
                 " created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)"
                 " ON CONFLICT(case_id,user_id) DO UPDATE SET vote=excluded.vote, weight=excluded.weight,"
                 " comment=excluded.comment, user_name=excluded.user_name, user_level=excluded.user_level,"
-                " updated_at=excluded.updated_at",
+                " updated_at=excluded.updated_at,revision=arbitration_votes.revision+1",
                 (case_id, user["id"], vote, weight, (comment or "")[:500],
                  voter["display_name"] or voter["username"] or "", lvl, now, now))
-        return self.get_arbitration_case(case_id) or {}
+        return self.get_arbitration_case(case_id, viewer_id=user["id"]) or {}
 
     def comment_arbitration(self, case_id: int, user_id: int, text: str,
                             request_id: str | None = None) -> dict:
@@ -1451,7 +1492,7 @@ class Store:
                     "SELECT id,text FROM arbitration_comments WHERE case_id=? AND user_id=? AND request_id=?",
                     (case_id, user_id, request_id)).fetchone()
                 if previous:
-                    if previous["text"] != text:
+                    if previous["text"] and previous["text"] != text:
                         raise StoreError("这次发言已经提交，不能用同一个标识修改内容。")
                     return {"id": previous["id"], "created": False}
             cur = c.execute(
@@ -1461,20 +1502,22 @@ class Store:
                  text, request_id, _now()))
             return {"id": cur.lastrowid, "created": True}
 
-    def list_arbitration_comments(self, case_id: int, before: int | None = None) -> dict:
+    def list_arbitration_comments(self, case_id: int, before: int | None = None,
+                                  *, viewer_id: int | None = None) -> dict:
         """按案号和发言编号向前翻页。并发新发言不会挤走下一页的内容。"""
         with self.conn() as c:
             c.execute("BEGIN")
             if not c.execute("SELECT 1 FROM arbitration_cases WHERE id=?", (case_id,)).fetchone():
                 raise StoreError("没有这个裁决。")
-            sql = ("SELECT a.id,a.user_id,a.user_name,a.user_level,a.text,a.created_at,"
+            sql = ("SELECT msg.id,msg.user_id,msg.user_name,msg.user_level,msg.text,msg.created_at,1 AS revision,"
                    " COALESCE(u.sponsor_since,0)>0 AS sponsor_active"
-                   " FROM arbitration_comments a LEFT JOIN users u ON u.id=a.user_id WHERE a.case_id=?")
-            args = [case_id]
+                   " FROM arbitration_comments msg LEFT JOIN users u ON u.id=msg.user_id"
+                   " WHERE msg.case_id=?" + self._VISIBLE_COMMENTS)
+            args = [case_id, viewer_id]
             if before is not None:
-                sql += " AND a.id<?"
+                sql += " AND msg.id<?"
                 args.append(before)
-            rows = c.execute(sql + " ORDER BY a.id DESC LIMIT 21", args).fetchall()
+            rows = c.execute(sql + " ORDER BY msg.id DESC LIMIT 21", args).fetchall()
             return {"items": [dict(r, sponsor_active=bool(r["sponsor_active"])) for r in rows[:20]],
                     "next_before": rows[19]["id"] if len(rows) > 20 else None}
 

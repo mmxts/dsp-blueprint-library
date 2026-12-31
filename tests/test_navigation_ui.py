@@ -82,6 +82,28 @@ class NavigationTest(unittest.TestCase):
         self.wait_ready()
         self.assertEqual(self.win.current_key, "detail")
 
+    def test_back_from_profile_finds_same_case_after_settlement(self):
+        page = self.win.arbitration_page
+        case = {"id": 44, "status": "voting", "blueprint_id": 1, "blueprint_title": "测试",
+                "author_id": 2, "reporter_id": 3, "votes": [], "comment_count": 0}
+        other = dict(case, id=45)
+        get = self.win.api.get
+        self.win.api.get = lambda path: {"cases": [other, case]} if path == "/api/arbitration" else get(path)
+        page.open_case(44)
+        page.filter.setCurrentIndex(1)
+        page._drafts[44].update(text="未发出", reason="草稿", tab=1)
+        self.win.open_profile(2)
+        self.wait_ready()
+        case["status"] = "void"
+        self.win.go_back()
+        self.wait_ready()
+        self.assertEqual(self.win.current_key, "arbitration")
+        self.assertEqual(page.case_id, 44)
+        self.assertEqual(page.filter.currentIndex(), 0)
+        self.assertEqual(page._drafts[44]["tab"], 1)
+        self.assertNotIn("text", page._drafts[44])
+        self.assertNotIn("reason", page._drafts[44])
+
     def test_back_to_catalog_preserves_search_and_scroll(self):
         catalog = self.win.catalog_page
         catalog.search.setText("物流")

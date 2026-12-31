@@ -21,7 +21,7 @@ from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import __version__, auth, economy, paths, permissions, personal, rates, sync
+from . import __version__, auth, discussion, economy, paths, permissions, personal, rates, sync
 from .authors import expire_unclaimed_authors
 from .bpcheck import (
     BlueprintTextError,
@@ -1182,67 +1182,185 @@ def api_report_new_version(app: App, req: dict, id: str):
 
 @route("POST", r"/api/reports/(?P<id>\d+)/arbitration")
 def api_report_arbitration(app: App, req: dict, id: str):
-    u = _require_user(req)
+    uid = _personal_writer(req)
     try:
-        case = app.store.create_arbitration(int(id), u,
+        case = app.store.create_arbitration(_integer(id, "举报编号无效。"), req["user"],
                                              str(req["body"].get("appeal_text") or ""))
     except StoreError as exc:
         raise ApiError(400, str(exc)) from exc
-    app.store.audit(u["id"], "arbitration_open", f"report={id} case={case.get('id')}")
+    app.store.audit(uid, "arbitration_open", f"report={id} case={case.get('id')}")
     return {"case": case}
 
 
 @route("GET", r"/api/arbitration")
 def api_arbitration_list(app: App, req: dict):
-    return {"cases": app.store.list_arbitration_cases()}
+    viewer = (req.get("user") or {}).get("id")
+    return {"cases": app.store.list_arbitration_cases(viewer_id=viewer)}
+
+
+def _discussion_id(value) -> int:
+    number = _integer(value, "讨论编号无效。")
+    if number < 1:
+        raise ApiError(400, "讨论编号无效。")
+    return number
 
 
 @route("POST", r"/api/arbitration/(?P<id>\d+)/vote")
 def api_arbitration_vote(app: App, req: dict, id: str):
-    u = _require_user(req)
-    vote = _integer(req["body"].get("vote"), "vote 要是 1 或 -1。")
+    uid = _personal_writer(req)
+    body = req["body"]
+    vote = _integer(body.get("vote"), "vote 要是 1 或 -1。")
+    comment = body.get("comment")
+    if comment is None:  # 旧客户端允许空理由传 null。
+        comment = ""
+    if (not isinstance(comment, str) or len(comment) > 500 or "\x00" in comment
+            or any("\ud800" <= ch <= "\udfff" for ch in comment)):
+        raise ApiError(400, "投票理由最多填写 500 个有效字符。")
+    expected = body.get("expected_revision")
+    if "expected_revision" in body and (type(expected) is not int or not 0 <= expected < 2**63):
+        raise ApiError(400, "投票版本无效。")
     try:
-        case = app.store.vote_arbitration(int(id), u, vote, str(req["body"].get("comment") or ""))
+        case = app.store.vote_arbitration(_discussion_id(id), req["user"], vote, comment.strip(),
+                                          expected_revision=expected)
+    except VersionConflict as exc:
+        raise ApiError(409, str(exc)) from exc
     except StoreError as exc:
         raise ApiError(400, str(exc)) from exc
-    app.store.audit(u["id"], "arbitration_vote", f"case={id} vote={vote}")
+    app.store.audit(uid, "arbitration_vote", f"case={id} vote={vote}")
     return {"case": case}
 
 
-@route("GET", r"/api/arbitration/(?P<id>\d+)/comments")
-def api_arbitration_comments(app: App, req: dict, id: str):
+def _discussion_before(req: dict):
     args = req.get("args") or {}
     before = _int_arg(args, "before")
     if "before" in args and (before is None or before < 1):
         raise ApiError(400, "讨论分页编号无效。")
+    return before
+
+
+@route("GET", r"/api/arbitration/(?P<id>\d+)/comments")
+def api_arbitration_comments(app: App, req: dict, id: str):
+    viewer = (req.get("user") or {}).get("id")
     try:
-        return app.store.list_arbitration_comments(_integer(id, "裁决编号无效。"), before)
+        return app.store.list_arbitration_comments(_discussion_id(id),
+                                                   _discussion_before(req), viewer_id=viewer)
     except StoreError as exc:
         raise ApiError(404, str(exc)) from exc
 
 
 @route("POST", r"/api/arbitration/(?P<id>\d+)/comments")
 def api_arbitration_comment(app: App, req: dict, id: str):
-    u = _require_user(req)
+    uid = _personal_writer(req)
     body = req["body"]
     try:
-        result = app.store.comment_arbitration(_integer(id, "裁决编号无效。"), u["id"],
+        result = app.store.comment_arbitration(_discussion_id(id), uid,
                                                body.get("text"), body.get("request_id"))
     except StoreError as exc:
         raise ApiError(400, str(exc)) from exc
     if result["created"]:
-        app.store.audit(u["id"], "arbitration_comment", f"case={id} comment={result['id']}")
+        app.store.audit(uid, "arbitration_comment", f"case={id} comment={result['id']}")
+    return result
+
+
+@route("GET", r"/api/arbitration/avatars")
+def api_arbitration_avatars(app: App, req: dict):
+    # 仅按当前页批量取公开头像，避免在每一条发言和每张票上重复传图。
+    values = req["args"].get("users") or []
+    if len(values) != 1 or not re.fullmatch(r"[0-9]{1,19}(?:,[0-9]{1,19}){0,19}", values[0]):
+        raise ApiError(400, "请指定 1～20 个用户编号。")
+    ids = list(dict.fromkeys(_integer(n, "用户编号无效。") for n in values[0].split(",")))
+    if 0 in ids:
+        raise ApiError(400, "用户编号无效。")
+    return {"avatars": discussion.avatars(app.store, ids)}
+
+
+def _discussion_target(body: dict) -> tuple[str, int, int]:
+    kind = body.get("kind")
+    target = body.get("target_id")
+    revision = body.get("revision")
+    if kind not in ("comment", "vote") or any(
+            type(n) is not int or not 0 < n < 2**63 for n in (target, revision)):
+        raise ApiError(400, "请指定发言类型、编号和版本。")
+    return kind, target, revision
+
+
+@route("POST", r"/api/arbitration/(?P<id>\d+)/delete")
+def api_discussion_delete(app: App, req: dict, id: str):
+    uid = _personal_writer(req)
+    kind, target, revision = _discussion_target(req["body"])
+    try:
+        result = discussion.delete(app.store, uid, _discussion_id(id), kind, target, revision)
+    except VersionConflict as exc:
+        raise ApiError(409, str(exc)) from exc
+    except StoreError as exc:
+        raise ApiError(400, str(exc)) from exc
+    app.store.audit(uid, "discussion_delete", f"case={id} {kind}={target} revision={revision}")
+    return result
+
+
+@route("POST", r"/api/arbitration/(?P<id>\d+)/report")
+def api_discussion_report(app: App, req: dict, id: str):
+    uid = _personal_writer(req)
+    kind, target, revision = _discussion_target(req["body"])
+    try:
+        result = discussion.report(app.store, uid, _discussion_id(id), kind, target, revision,
+                                   req["body"].get("reason"))
+    except VersionConflict as exc:
+        raise ApiError(409, str(exc)) from exc
+    except StoreError as exc:
+        raise ApiError(400, str(exc)) from exc
+    if result["created"]:
+        app.store.audit(uid, "discussion_report", f"case={id} report={result['id']}")
+    return result
+
+
+@route("GET", r"/api/arbitration/blocks")
+def api_discussion_blocks(app: App, req: dict):
+    return discussion.blocks(app.store, _require_user(req)["id"])
+
+
+@route("POST", r"/api/arbitration/blocks")
+def api_discussion_block(app: App, req: dict):
+    uid = _personal_writer(req)
+    target = req["body"].get("target_id")
+    blocked = req["body"].get("blocked")
+    if type(target) is not int or not 0 < target < 2**63 or type(blocked) is not bool:
+        raise ApiError(400, "请指定用户编号和是否加入黑名单。")
+    return discussion.set_block(app.store, uid, target, blocked)
+
+
+@route("GET", r"/api/admin/discussion-reports")
+def api_admin_discussion_reports(app: App, req: dict):
+    uid = _require_admin(req)["id"]
+    return discussion.reports(app.store, uid, _discussion_before(req))
+
+
+@route("POST", r"/api/admin/discussion-reports/(?P<id>\d+)/resolve")
+def api_admin_discussion_resolve(app: App, req: dict, id: str):
+    _require_admin(req)
+    uid = _personal_writer(req)
+    status = req["body"].get("status")
+    if status not in ("resolved", "dismissed"):
+        raise ApiError(400, "请选择处理或驳回。")
+    try:
+        result = discussion.resolve(app.store, uid, _discussion_id(id), status)
+    except VersionConflict as exc:
+        raise ApiError(409, str(exc)) from exc
+    except StoreError as exc:
+        raise ApiError(400, str(exc)) from exc
+    app.store.audit(uid, "discussion_resolve", f"report={id} {status}")
     return result
 
 
 @route("POST", r"/api/admin/arbitration/(?P<id>\d+)/settle")
 def api_admin_settle_arbitration(app: App, req: dict, id: str):
-    u = _require_admin(req)
+    _require_admin(req)
+    uid = _personal_writer(req)
     try:
-        case = app.store.admin_close_arbitration(int(id))
+        case = app.store.admin_close_arbitration(_discussion_id(id), viewer_id=uid)
     except StoreError as exc:
         raise ApiError(400, str(exc)) from exc
-    app.store.audit(u["id"], "arbitration_admin_settle", f"case={id}")
+    app.store.audit(uid, "arbitration_admin_settle", f"case={id}")
     return {"case": case}
 
 

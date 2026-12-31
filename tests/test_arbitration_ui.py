@@ -10,7 +10,7 @@ try:
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     from PySide6.QtWidgets import (
-        QApplication, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
+        QApplication, QDialog, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox, QPlainTextEdit, QPushButton,
     )
 except ImportError:
     QApplication = None
@@ -36,6 +36,7 @@ class ArbitrationUiTest(unittest.TestCase):
         self.win.level_name_of = lambda user: "普通用户"
         self.win.open_login = Mock()
         self.win.open_detail = Mock()
+        self.win.open_profile = Mock()
         self.win.api = Mock()
         self.case = {"id": 12, "status": "voting", "blueprint_id": 7, "new_blueprint_id": 8,
                      "blueprint_title": "抽水站", "author_id": 1, "reporter_id": 2, "report_detail": "<b>说明</b>",
@@ -139,7 +140,8 @@ class ArbitrationUiTest(unittest.TestCase):
         self.click("投票理由")
         expected = ["最近更新", "仅创建时间", "无时间"]
         labels = [w for w in self.page.findChildren(QLabel) if w.isVisible() and w.text() in expected]
-        self.assertEqual([w.text() for w in sorted(labels, key=lambda w: w.y())], expected)
+        self.assertEqual([w.text() for w in sorted(labels, key=lambda w: w.mapTo(self.page, w.rect().topLeft()).y())],
+                         expected)
 
     def test_void_cases_check_quorum_before_comparing_weights(self):
         deadline = 1700000000
@@ -164,8 +166,10 @@ class ArbitrationUiTest(unittest.TestCase):
         self.assertEqual(self.page.findChild(QPlainTextEdit).toPlainText(), "")
         self.click("下一案")
         self.case["votes"] = [{"user_id": 3, "vote": 1, "comment": "已核实", "user_name": "评审"}]
+        self.win.api.post.return_value = {"case": self.case}
         self.click("举报成立")
-        self.win.api.post.assert_called_once_with("/api/arbitration/12/vote", {"vote": 1, "comment": "已核实"})
+        self.win.api.post.assert_called_once_with(
+            "/api/arbitration/12/vote", {"vote": 1, "comment": "已核实", "expected_user_id": 3, "expected_revision": 0})
         self.assertEqual(self.page.findChild(QPlainTextEdit).toPlainText(), "补充复测说明")
         self.click("投票理由")
         self.assertIn("已核实", [w.text() for w in self.page.findChildren(QLabel) if w.isVisible()])
@@ -194,7 +198,145 @@ class ArbitrationUiTest(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(first.args[0], "/api/arbitration/12/comments")
         self.assertEqual(first.args[1]["text"], text)
+        self.assertEqual(first.args[1]["expected_user_id"], 3)
         self.assertTrue(first.args[1]["request_id"])
         self.assertEqual(self.page.findChild(QPlainTextEdit).toPlainText(), "")
         displayed = next(w for w in self.page.findChildren(QLabel) if w.text() == text)
         self.assertEqual(displayed.textFormat(), Qt.PlainText)
+
+    def discussion(self):
+        self.comments = [
+            {"id": 17, "user_id": 4, "user_name": "复测者", "text": "缺少增产条件", "revision": 1},
+            {"id": 16, "user_id": 3, "user_name": "我", "text": "我的补充", "revision": 1},
+        ]
+        self.case.update(comment_count=2, juror_count=2, problem_weight=1, ok_weight=1, votes=[
+            {"user_id": 3, "vote": 1, "comment": "我的投票理由", "user_name": "我", "revision": 2},
+            {"user_id": 4, "vote": -1, "comment": "我的结果相反", "user_name": "复测者", "revision": 3},
+        ])
+
+        def read(path):
+            if path == "/api/arbitration":
+                return {"cases": self.cases}
+            if path.startswith("/api/arbitration/avatars?"):
+                return {"avatars": {"3": "default:1", "4": "default:2"}}
+            if path == "/api/arbitration/blocks":
+                return {"items": [{"user_id": 4, "user_name": "复测者"}]}
+            if path == "/api/arbitration/12/comments?before=17":
+                return {"items": self.comments[1:]}
+            if path == "/api/arbitration/12/comments":
+                return {"items": self.comments[:1], "next_before": 17 if len(self.comments) > 1 else None}
+            raise AssertionError(path)
+
+        self.win.api.get.side_effect = read
+        self.page.refresh()
+        self.qt.processEvents()
+
+    def by_id(self, name):
+        return self.page.findChild(QPushButton, "discussion" + name)
+
+    def activate(self, name):
+        target = self.by_id(name)
+        self.assertIsNotNone(target, name)
+        self.assertTrue(target.isVisible() and target.isEnabled(), name)
+        if self.page.scroll.widget().isAncestorOf(target):
+            self.page.scroll.ensureWidgetVisible(target)
+            self.qt.processEvents()
+        QTest.mouseClick(target, Qt.LeftButton)
+        self.qt.processEvents()
+
+    def test_speaker_links_permissions_and_paginated_comments(self):
+        self.discussion()
+        self.assertFalse(self.by_id("Avatar_comment_17").icon().isNull())
+        self.assertIsNone(self.by_id("Delete_comment_17"))
+        self.assertIsNone(self.by_id("Author_comment_16"))
+        self.click("加载更早的讨论")
+        self.assertNotIn("加载更早的讨论", self.actions())
+        self.assertIsNone(self.by_id("Report_comment_16"))
+        self.assertIsNone(self.by_id("Block_comment_16"))
+        self.assertIsNotNone(self.by_id("Delete_comment_16"))
+        for link, user in (("Avatar_comment_17", 4), ("Author_comment_16", 3)):
+            self.activate(link)
+            self.win.open_profile.assert_called_once_with(user)
+            self.win.open_profile.reset_mock()
+        self.click("投票理由")
+        self.activate("Author_vote_4")
+        self.win.open_profile.assert_called_once_with(4)
+        self.assertIsNone(self.by_id("Delete_vote_4"))
+        self.assertEqual(self.page.scroll.horizontalScrollBar().maximum(), 0)
+
+    def test_revote_includes_the_displayed_revision(self):
+        self.discussion()
+        self.win.api.post.return_value = {"case": self.case}
+        self.reason().setText("新的复测条件")
+        self.click("举报不成立")
+        self.win.api.post.assert_called_once_with(
+            "/api/arbitration/12/vote", {"vote": -1, "comment": "新的复测条件",
+                                        "expected_user_id": 3, "expected_revision": 2})
+
+    def test_report_targets_specific_revision_and_can_be_cancelled(self):
+        self.discussion()
+        with patch.object(QInputDialog, "getMultiLineText", return_value=("", False)):
+            self.activate("Report_comment_17")
+        self.win.api.post.assert_not_called()
+        self.win.api.post.return_value = {"created": True, "id": 7}
+        for kind, target, revision in (("comment", 17, 1), ("vote", 4, 3)):
+            if kind == "vote":
+                self.click("投票理由")
+            with patch.object(QInputDialog, "getMultiLineText", return_value=("人身攻击", True)):
+                self.activate(f"Report_{kind}_{target}")
+            self.win.api.post.assert_called_once_with(
+                "/api/arbitration/12/report", {"kind": kind, "target_id": target, "revision": revision,
+                                              "reason": "人身攻击", "expected_user_id": 3})
+            self.win.api.post.reset_mock()
+
+    def test_block_targets_speaker_and_blocklist_can_reverse_it(self):
+        self.discussion()
+        self.win.api.post.return_value = {"blocked": True}
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            self.activate("Block_comment_17")
+        self.win.api.post.assert_called_once_with(
+            "/api/arbitration/blocks", {"target_id": 4, "blocked": True, "expected_user_id": 3})
+        self.win.api.post.reset_mock()
+        self.win.api.post.return_value = {"blocked": False}
+
+        def unblock(dialog):
+            dialog.show()
+            self.qt.processEvents()
+            button = dialog.findChild(QPushButton, "discussionUnblock_4")
+            if button and button.isVisible():
+                QTest.mouseClick(button, Qt.LeftButton)
+            dialog.reject()
+
+        with patch.object(QDialog, "exec", unblock):
+            self.activate("Blocklist")
+        self.win.api.post.assert_called_once_with(
+            "/api/arbitration/blocks", {"target_id": 4, "blocked": False, "expected_user_id": 3})
+
+    def test_delete_only_own_text_without_submitting_new_ballot(self):
+        self.discussion()
+        self.click("加载更早的讨论")
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.No):
+            self.activate("Delete_comment_16")
+        self.win.api.post.assert_not_called()
+        self.win.api.post.return_value = {"deleted": True}
+        self.comments.pop()
+        self.case["comment_count"] = 1
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            self.activate("Delete_comment_16")
+        self.win.api.post.assert_called_once_with(
+            "/api/arbitration/12/delete", {"kind": "comment", "target_id": 16,
+                                          "revision": 1, "expected_user_id": 3})
+        self.assertIsNone(self.by_id("Delete_comment_16"))
+        self.win.api.post.reset_mock()
+        self.click("投票理由")
+        self.case["votes"][0] = {**self.case["votes"][0], "comment": "", "revision": 3}
+        with patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            self.activate("Delete_vote_3")
+        self.win.api.post.assert_called_once_with(
+            "/api/arbitration/12/delete", {"kind": "vote", "target_id": 3,
+                                          "revision": 2, "expected_user_id": 3})
+        self.assertEqual(self.reason().text(), "")
+        self.assertIsNone(self.by_id("Delete_vote_3"))
+        labels = [x.text() for x in self.page.findChildren(QLabel) if x.isVisible()]
+        self.assertIn("参评 2 人", labels)
+        self.assertTrue(any("你已投「举报成立」" in x for x in labels))

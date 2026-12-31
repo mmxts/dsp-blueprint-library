@@ -48,6 +48,9 @@ class ReturnPoint:
             point.identity = page.bp_id
         elif key == "profile":
             point.identity = page.uid
+        elif key == "arbitration":
+            point.identity = page.case_id
+            point.tab = page.filter.currentIndex()
         elif key == "connections":
             point.connection_kind = page.kind
             point.label = page.title.text()

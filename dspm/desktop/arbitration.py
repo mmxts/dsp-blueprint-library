@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import secrets
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (
-    QButtonGroup, QFrame, QHBoxLayout, QLayout, QLineEdit, QMessageBox,
+    QButtonGroup, QFrame, QHBoxLayout, QInputDialog, QLayout, QLineEdit, QMessageBox,
     QPlainTextEdit, QProgressBar, QSizePolicy, QVBoxLayout, QWidget,
 )
 
 from .. import permissions
 from .api import ApiError
-from .widgets import (ElidedLabel, button, fmt_time, hline, lbl, link_button, literal_text,
-                      login_label, sponsor_name_html)
+from .discussion import DiscussionAvatars, set_block
+from .widgets import ElidedLabel, button, fmt_time, hline, lbl, link_button, literal_text, login_label
 
 
 def _card():
@@ -157,6 +157,7 @@ class CasePanel(QWidget):
             body.addWidget(lbl("你是本案当事人，可以在下方补充说明，不能投票。", "muted"))
             return card
         mine = next((v for v in self.votes if v.get("user_id") == self.uid), {})
+        self.vote_revision = mine.get("revision") if mine else 0
         note = "每人一票，截止前可以改票。"
         if mine:
             note = "你已投「" + ("举报成立" if mine["vote"] > 0 else "举报不成立") + "」，截止前可以改票。"
@@ -179,8 +180,14 @@ class CasePanel(QWidget):
         if len(reason) > 500:
             QMessageBox.warning(self, "投票理由过长", "请将投票理由缩短至 500 字以内。")
             return
+        payload = {"vote": vote, "comment": reason, "expected_user_id": self.uid}
+        if self.vote_revision is not None:
+            payload["expected_revision"] = self.vote_revision
         try:
-            self.w.api.post(self.path + "/vote", {"vote": vote, "comment": reason})
+            result = self.w.api.post(self.path + "/vote", payload)
+            case = result.get("case") if isinstance(result, dict) else None
+            if not isinstance(case, dict) or case.get("id") != self.case["id"]:
+                raise ApiError("未能确认投票结果，请刷新后查看。")
         except ApiError as exc:
             self._failed("投票失败", exc)
             return
@@ -201,13 +208,18 @@ class CasePanel(QWidget):
             return
         self.changed(settled=True)
 
-    def _failed(self, title, error):
+    def _failed(self, title, error, *, check_settlement=True):
         QMessageBox.warning(self, title, literal_text(error.message))
-        if error.status in (400, 403, 404):
+        if error.status == 409:
+            self.changed()
+        elif check_settlement and error.status in (400, 403, 404):
             self.changed(settled=True)
 
     def _discussion(self):
         card, body = _card()
+        self.avatars = DiscussionAvatars(self, self.w.api)
+        self.loaded_ids = set()
+        self.pages = 0
         comments = QWidget()
         reasons = QWidget()
         self.messages = QVBoxLayout(comments)
@@ -218,6 +230,8 @@ class CasePanel(QWidget):
         notes.setSpacing(8)
         public_votes = [v for v in self.votes if (v.get("comment") or "").strip()]
         tabs = QHBoxLayout()
+        tabs.addWidget(lbl("讨论区", "h2"))
+        tabs.addSpacing(8)
         group = QButtonGroup(card)
         for idx, title in enumerate(("案件讨论", "投票理由")):
             tab = button(title)
@@ -247,11 +261,15 @@ class CasePanel(QWidget):
             self.text = QPlainTextEdit()
             self.text.setFixedHeight(64)
             self.text.setAccessibleName("案件讨论")
-            self.text.setPlaceholderText("补充复现步骤或证据。公开讨论，不计票，最多 500 字。")
+            self.text.setPlaceholderText("分享复测结果或提出疑问。请文明交流，讨论不计票。")
             self.text.setPlainText(self.draft.get("text", ""))
             self.text.textChanged.connect(self._draft_changed)
             row.addWidget(self.text, 1)
-            row.addWidget(button("发表讨论", "primary", self._send))
+            send = QVBoxLayout()
+            self.length = lbl(f"{len(self.text.toPlainText())} / 500", "muted")
+            send.addWidget(self.length, 0, Qt.AlignCenter)
+            send.addWidget(button("发表讨论", "primary", self._send))
+            row.addLayout(send)
             self.messages.addLayout(row)
         elif not self.voting:
             self.messages.addWidget(lbl("本案已结束，讨论仅供查阅。", "muted"))
@@ -260,8 +278,12 @@ class CasePanel(QWidget):
         self.more = link_button("加载更早的讨论", self._load_comments)
         self.messages.addWidget(self.more, 0, Qt.AlignLeft)
         self.before = None
+        # 从发言者主页返回时重新查询，避免复用已删除或已屏蔽的内容。
+        restore = min(self.draft.pop("comment_pages", 1), 3)
         if self.case.get("comment_count"):
-            self._load_comments()
+            for _ in range(restore):
+                if not self._load_comments():
+                    break
         else:
             self.more.hide()
             self.items.addWidget(lbl("暂无讨论。", "muted"))
@@ -269,13 +291,50 @@ class CasePanel(QWidget):
             notes.addWidget(lbl("还没有人填写公开投票理由。", "muted"))
         for vote in sorted(public_votes, key=_entry_time, reverse=True):
             self._entry(notes, vote, voting_reason=True)
+        self.avatars.fetch()
         return card
 
     def _entry(self, layout, item, voting_reason=False):
+        user_id = item.get("user_id")
+        kind = "vote" if voting_reason else "comment"
+        target = user_id if voting_reason else item.get("id")
+        key = f"{kind}_{target}"
+        name = item.get("user_name") or "未命名用户"
+        mine = bool(self.uid and self.uid == user_id)
+        text = item["comment" if voting_reason else "text"]
+
+        def profile():
+            self.draft["comment_pages"] = max(1, self.pages)
+            self.w.open_profile(user_id)
+
         layout.addWidget(hline())
+        article = QHBoxLayout()
+        article.setSpacing(12)
+        avatar = button("", "ghost", profile)
+        avatar.setObjectName("discussionAvatar_" + key)
+        avatar.setAccessibleName(f"查看{name}的主页")
+        avatar.setEnabled(bool(user_id))
+        avatar.setFixedSize(46, 46)
+        avatar.setIconSize(QSize(40, 40))
+        avatar.setStyleSheet("QPushButton { border-radius: 23px; padding: 2px; }")
+        self.avatars.attach(avatar, user_id if item.get("revision") else None)
+        article.addWidget(avatar, 0, Qt.AlignTop)
+        content = QVBoxLayout()
+        content.setSpacing(5)
         line = QHBoxLayout()
-        name = sponsor_name_html(item.get("user_name") or "—", item.get("sponsor_active"))
-        line.addWidget(lbl(name, "h3", rich=True))
+        author = link_button("", profile)
+        author.setObjectName("discussionAuthor_" + key)
+        author.setEnabled(bool(user_id))
+        author.setStyleSheet("QPushButton {font-weight: 600; font-size: 14px;}")
+        author.setText(author.fontMetrics().elidedText(name, Qt.ElideRight, 140).replace("&", "&&"))
+        author.setToolTip(literal_text(name))
+        line.addWidget(author)
+        if mine:
+            line.addWidget(lbl("我", "ok"))
+        if item.get("sponsor_active"):
+            badge = lbl("✦ 星冕赞助者", "small")
+            badge.setStyleSheet("color:#f4dfa5;")
+            line.addWidget(badge)
         level = self.w.level_name_of({"level": item.get("user_level")})
         line.addWidget(lbl(level, "muted"))
         if voting_reason:
@@ -287,8 +346,77 @@ class CasePanel(QWidget):
             line.addWidget(lbl("作者", "stat"))
         line.addStretch(1)
         line.addWidget(lbl(fmt_time(_entry_time(item)), "muted"))
-        layout.addLayout(line)
-        layout.addWidget(_text(item["comment" if voting_reason else "text"]))
+        content.addLayout(line)
+        content.addWidget(_text(text))
+        actions = QHBoxLayout()
+        actions.setSpacing(16)
+
+        def action(label, command, callback):
+            control = link_button(label, callback)
+            control.setObjectName(f"discussion{command}_{key}")
+            control.setAccessibleName(f"{label} · {name}")
+            actions.addWidget(control)
+
+        if self.member and user_id and target and item.get("revision"):
+            payload = {"kind": kind, "target_id": target, "revision": item["revision"],
+                       "expected_user_id": self.uid}
+            if mine:
+                action("删除理由" if voting_reason else "删除讨论", "Delete", lambda: self._delete(payload))
+            else:
+                action("举报", "Report", lambda: self._report(payload))
+                action("加入黑名单", "Block", lambda: self._block(user_id))
+            actions.addStretch(1)
+            content.addLayout(actions)
+        article.addLayout(content, 1)
+        layout.addLayout(article)
+
+    def _delete(self, payload):
+        vote = payload["kind"] == "vote"
+        prompt = ("删除公开投票理由？投票立场和权重将保留。" if vote else "删除这条讨论？删除后无法恢复。")
+        if QMessageBox.question(self, "确认删除", prompt, QMessageBox.Yes | QMessageBox.No,
+                                QMessageBox.No) != QMessageBox.Yes:
+            return
+        try:
+            result = self.w.api.post(self.path + "/delete", payload)
+            if not isinstance(result, dict) or result.get("deleted") is not True:
+                raise ApiError("未能确认删除结果，请刷新后重试。")
+        except ApiError as exc:
+            self._failed("删除失败", exc, check_settlement=False)
+            return
+        if vote:
+            self.draft.pop("reason", None)
+        self.w.statusBar().showMessage("投票理由已删除，选票已保留" if vote else "讨论已删除", 3000)
+        self.changed()
+
+    def _report(self, payload):
+        reason, ok = QInputDialog.getMultiLineText(self, "举报发言", "请说明违规原因（1～500 字，仅供管理审核）")
+        if not ok:
+            return
+        reason = reason.strip()
+        if not 1 <= len(reason) <= 500:
+            QMessageBox.warning(self, "未举报", "举报原因请填写 1～500 字。")
+            return
+        try:
+            result = self.w.api.post(self.path + "/report", dict(payload, reason=reason))
+            if not isinstance(result, dict) or type(result.get("created")) is not bool:
+                raise ApiError("未能确认举报结果，请稍后重试。")
+        except ApiError as exc:
+            self._failed("举报失败", exc, check_settlement=False)
+            return
+        self.w.statusBar().showMessage("举报已提交" if result["created"] else "已收到过这条举报", 3000)
+
+    def _block(self, user_id):
+        if QMessageBox.question(self, "加入黑名单", "隐藏此人在所有案件中的讨论和投票理由？"
+                                "不会改变票数，可在「我的黑名单」中恢复。", QMessageBox.Yes | QMessageBox.No,
+                                QMessageBox.No) != QMessageBox.Yes:
+            return
+        try:
+            set_block(self.w.api, self.uid, user_id, True)
+        except ApiError as exc:
+            self._failed("加入黑名单失败", exc, check_settlement=False)
+            return
+        self.w.statusBar().showMessage("已加入黑名单", 3000)
+        self.changed()
 
     def _load_comments(self):
         suffix = f"?before={self.before}" if self.before else ""
@@ -297,16 +425,26 @@ class CasePanel(QWidget):
         except ApiError as exc:
             self.more.setText("讨论暂时无法读取，点击重试")
             self.more.setToolTip(literal_text(exc.message))
-            return
+            return False
         for item in page["items"]:
+            cid = item.get("id")
+            if cid:
+                if cid in self.loaded_ids:
+                    continue
+                self.loaded_ids.add(cid)
             self._entry(self.items, item)
-        self.before = page.get("next_before")
+        self.pages += 1
+        self.avatars.fetch()
+        cursor = page.get("next_before")
+        self.before = cursor if type(cursor) is int and 0 < cursor < (self.before or 2**63) else None
         self.more.setText("加载更早的讨论")
         self.more.setToolTip("")
         self.more.setVisible(bool(self.before))
+        return bool(self.before)
 
     def _draft_changed(self):
         self.draft["text"] = self.text.toPlainText()
+        self.length.setText(f"{len(self.draft['text'])} / 500")
         self.draft.pop("request_id", None)
 
     def _send(self):
@@ -317,11 +455,14 @@ class CasePanel(QWidget):
         # 服务端已收到但客户端未拿到响应时，原文重试仍使用同一个标识。
         request_id = self.draft.setdefault("request_id", secrets.token_hex(16))
         try:
-            self.w.api.post(self.path + "/comments", {"text": text, "request_id": request_id})
+            result = self.w.api.post(self.path + "/comments", {
+                "text": text, "request_id": request_id, "expected_user_id": self.uid})
+            if not isinstance(result, dict) or type(result.get("created")) is not bool:
+                raise ApiError("未能确认发表结果，请稍后重试。")
         except ApiError as exc:
             self._failed("发表失败", exc)
             return
         self.draft.pop("text", None)
         self.draft.pop("request_id", None)
-        self.w.statusBar().showMessage("讨论已发表", 3000)
+        self.w.statusBar().showMessage("讨论已发表" if result["created"] else "已收到过这条讨论", 3000)
         self.changed()

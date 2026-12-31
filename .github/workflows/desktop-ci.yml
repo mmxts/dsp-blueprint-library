@@ -6,7 +6,7 @@ on:
     types: [checks_requested]
   workflow_dispatch:
   push:
-    branches: [fix/desktop-review-12, feat/profile-settings, feat/windows-followup]
+    branches: [fix/desktop-review-12, feat/profile-settings, feat/windows-followup, 'review/win-*']
 
 permissions:
   contents: read
@@ -97,8 +97,11 @@ jobs:
           QT_QPA_PLATFORM: windows
         run: python -B -m unittest -v tests.test_link_navigation_ui
       - name: 验证旧版建库、升级、备份与回滚
-        if: github.event_name == 'push' && github.ref == 'refs/heads/feat/windows-followup'
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/feat/windows-followup' || startsWith(github.ref, 'refs/heads/review/win-'))
         run: python -B tools/windows_roundtrip.py --output "${{ runner.temp }}/windows-evidence"
+      - name: 固定 PR 1 服务包及 Windows 回环与回退演练
+        timeout-minutes: 6
+        run: python -B tools/windows_deployment.py --output "${{ runner.temp }}/windows-evidence"
       - name: 安装 Windows 打包工具
         run: >-
           python -m pip install --only-binary=:all: "PyInstaller==6.19.0"
@@ -129,6 +132,7 @@ jobs:
           path: |
             ${{ runner.temp }}/windows-evidence/*.png
             ${{ runner.temp }}/windows-evidence/*.json
+            ${{ runner.temp }}/windows-evidence/pr1-server.zip
           retention-days: 7
           if-no-files-found: error
       - name: 检查 Windows 资源并压缩测试版

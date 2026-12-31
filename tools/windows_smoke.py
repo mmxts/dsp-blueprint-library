@@ -468,6 +468,9 @@ def exercise_remote(root, output, checks):
         finally:
             window.close()
             QThreadPool.globalInstance().waitForDone(10000)
+        from tools.windows_cloud import exercise_cloud
+
+        exercise_cloud(root, api.base, "owner", secret, output, checks)
     finally:
         server.app.stop()
         server.shutdown()

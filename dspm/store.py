@@ -239,6 +239,17 @@ CREATE TABLE IF NOT EXISTS blueprint_purchases (
     created_at   INTEGER NOT NULL,
     PRIMARY KEY (user_id, blueprint_id)
 );
+CREATE TABLE IF NOT EXISTS cloud_items (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER NOT NULL,
+    kind         TEXT NOT NULL,
+    fingerprint  TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    blueprint_id INTEGER,
+    data         BLOB,
+    CHECK ((blueprint_id IS NULL) <> (data IS NULL)),
+    UNIQUE (user_id, kind, fingerprint)
+);
 CREATE TABLE IF NOT EXISTS shop_items (
     code        TEXT PRIMARY KEY,
     kind        TEXT NOT NULL,

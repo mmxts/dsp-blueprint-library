@@ -161,6 +161,7 @@ def expire_unclaimed_authors(store, now: int | None = None) -> dict:
             " AND claimed_at IS NULL AND COALESCE(first_login_at,0)=0"
             " AND COALESCE(last_login_at,0)=0"
             # 有实际操作的旧账号也不能当作未认领的预置账号，避免误删其收藏、购买或订阅。
+            " AND NOT EXISTS (SELECT 1 FROM cloud_items WHERE user_id=users.id)"
             " AND NOT EXISTS (SELECT 1 FROM sessions WHERE user_id=users.id)"
             " AND NOT EXISTS (SELECT 1 FROM user_favorites WHERE user_id=users.id)"
             " AND NOT EXISTS (SELECT 1 FROM blueprint_history WHERE user_id=users.id)"

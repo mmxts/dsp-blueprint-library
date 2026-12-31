@@ -13,10 +13,12 @@ import math
 import mimetypes
 import re
 import secrets
+import sqlite3
 import threading
 import time
 import traceback
 import urllib.parse
+from contextlib import contextmanager
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,6 +27,7 @@ from . import __version__, auth, economy, paths, permissions, personal, rates, s
 from .authors import expire_unclaimed_authors
 from .bpcheck import (
     BlueprintTextError,
+    MAX_TEXT_BYTES,
     inspect_blueprint_text,
     inspect_dyson_text,
     inspect_mecha_bytes,
@@ -40,6 +43,7 @@ from .migrate import (
     undo_last_migration,
 )
 from .profiles import bilibili_uid
+from . import cloud
 from .store import InsufficientPoints, Store, StoreError, VersionConflict
 from .tagging import DEFAULT_TAG_VIEWS, infer_final_product
 
@@ -763,6 +767,76 @@ def api_history_clear(app: App, req: dict):
     if req["body"].get("confirm") is not True:
         raise ApiError(400, "请先确认清空本账号的浏览记录。")
     return {"removed": personal.forget(app.store, uid)}
+
+
+@contextmanager
+def _cloud_session(app: App, req: dict, *, write: bool):
+    """归属只取远程会话。恢复引用会重订阅，也按写操作校验发起账号。"""
+    if not app.remote:
+        raise ApiError(404, "个人云备份仅在远程服务中提供。")
+    uid = _require_user(req)["id"]
+    if write:
+        expected = req["body"].get("expected_user_id")
+        if type(expected) is not int or expected != uid:
+            raise ApiError(409, "账号已切换或未确认，请刷新云备份后重试。")
+    try:
+        yield uid
+    except StoreError as exc:
+        raise ApiError(400, str(exc)) from exc
+    except sqlite3.Error as exc:
+        raise ApiError(503, "云备份存储暂不可用，请刷新清单后重试。") from exc
+
+
+def _cloud_item_id(body: dict) -> int:
+    value = body.get("id")
+    if type(value) is not int or not 0 < value < 2**63:
+        raise ApiError(400, "备份项编号无效。")
+    return value
+
+
+@route("GET", r"/api/me/cloud")
+def api_cloud_entries(app: App, req: dict):
+    with _cloud_session(app, req, write=False) as uid:
+        return {"owner_id": uid, "items": cloud.entries(app, uid)["items"]}
+
+
+@route("POST", r"/api/me/cloud/library")
+def api_cloud_library(app: App, req: dict):
+    with _cloud_session(app, req, write=True) as uid:
+        return cloud.library(app, uid)
+
+
+@route("POST", r"/api/me/cloud/put")
+def api_cloud_put(app: App, req: dict):
+    with _cloud_session(app, req, write=True) as uid:
+        body = req["body"]
+        kind, fp = body.get("kind"), body.get("fingerprint")
+        pattern = r"[0-9A-F]{64}" if kind == "mecha" else r"[0-9A-F]{32}"
+        if kind not in KINDS or not isinstance(fp, str) or not re.fullmatch(pattern, fp):
+            raise ApiError(400, "备份蓝图的类型或指纹无效。")
+        name = body.get("name")
+        if not isinstance(name, str) or len(name) > 100 or not name.strip() or not name.isprintable():
+            raise ApiError(400, "蓝图名称须为 1～100 个有效字符。")
+        reference = body.get("reference_only")
+        if type(reference) is not bool or (reference and "data" in body):
+            raise ApiError(400, "请指定备份方式，订阅引用不能附带原件。")
+        if "data" in body:
+            data = body["data"]
+            if not isinstance(data, str) or not 0 < len(data) <= 4 * ((MAX_TEXT_BYTES + 2) // 3):
+                raise ApiError(400, "蓝图原件格式或大小无效。")
+        return cloud.put(app, uid, body)
+
+
+@route("POST", r"/api/me/cloud/restore")
+def api_cloud_restore(app: App, req: dict):
+    with _cloud_session(app, req, write=True) as uid:
+        return cloud.restore(app, uid, _cloud_item_id(req["body"]))
+
+
+@route("POST", r"/api/me/cloud/delete")
+def api_cloud_delete(app: App, req: dict):
+    with _cloud_session(app, req, write=True) as uid:
+        return cloud.delete(app, uid, _cloud_item_id(req["body"]))
 
 
 @route("GET", r"/api/users/(?P<id>\d+)")

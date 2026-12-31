@@ -3967,6 +3967,7 @@ class SettingsPage(QWidget):
         super().__init__()
         self.w = window
         self._content: QWidget | None = None
+        self._cloud_dialog = None
         self._local: QVBoxLayout | None = None
         self._paths_changed = False
         self.area = QVBoxLayout(self)
@@ -3985,6 +3986,8 @@ class SettingsPage(QWidget):
         restore_after_layout(self, point, self._content)
 
     def _set(self, widget: QWidget) -> None:
+        if self._cloud_dialog is not None:
+            self._cloud_dialog.reject()
         self._local = None
         self._paths_changed = False
         if self._content is not None:
@@ -4036,6 +4039,10 @@ class SettingsPage(QWidget):
             self._path(data, "服务器地址", origin)
             data.addWidget(lbl("账号、订阅、收藏和已开启的浏览记录保存在服务器。投稿草稿和单位偏好保存在这台电脑。"
                                "远程模式不自动同步游戏目录，也不提供本机迁移和插件安装。", "muted", wrap=True))
+            if self.w.user and permissions.level_of(self.w.user) != 6:
+                backup = button("个人云备份…", "primary", self._open_cloud)
+                backup.setObjectName("cloudBackup")
+                data.addWidget(backup, 0, Qt.AlignLeft)
         elif getattr(self.w.backend, "local_enabled", True):
             data = self._section(v, "本机数据")
             self._path(data, "蓝图库目录", str(self.w.data_dir))
@@ -4053,6 +4060,16 @@ class SettingsPage(QWidget):
         about.addWidget(lbl("数据目录、迁移撤销和插件说明见项目的 docs 文件夹。", "muted"))
         v.addStretch(1)
         scroll.setWidget(host)
+
+    def _open_cloud(self) -> None:
+        from .cloud_dialog import CloudDialog
+
+        if not _remote_origin(self.w) or not self.w.user or permissions.level_of(self.w.user) == 6:
+            return
+        if self._cloud_dialog is None:
+            self._cloud_dialog = CloudDialog(self.w)
+            self._cloud_dialog.finished.connect(lambda _: setattr(self, "_cloud_dialog", None))
+            self._cloud_dialog.open()
 
     @staticmethod
     def _profile_values(user: dict) -> tuple[str, str, str]:

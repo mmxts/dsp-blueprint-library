@@ -108,6 +108,12 @@ def upgrade(root):
     db.ensure_shop_items()
     price = next(it["price"] for it in db.list_shop_items() if it["code"] == "border_gold")
     db.add_points(1, price + 17)
+    from types import SimpleNamespace
+    from dspm import cloud
+
+    service = SimpleNamespace(store=db, remote=True, upload_dir=live / "uploads")
+    assert cloud.library(service, 1)["count"] == 5
+    assert cloud.put(service, 2, _private_item())["status"] == "saved"
     db.buy_shop_item(1, "border_gold")
     db.equip_item(1, "border_gold")
     backup(live, root / "new.zip")
@@ -121,6 +127,16 @@ def rollback(root):
     db, sphere = verify(root / "upgraded")
     # 旧版不会写当量字段，验证改名后新版仍然保留手填值。
     db.update_blueprint(sphere["id"], title="旧版改名--99")
+
+
+def _private_item():
+    import base64
+    from dspm.cloud_format import identify
+
+    raw = b"DSPMechaAppearance-roundtrip"
+    kind, fp = identify(raw)
+    return dict(kind=kind, fingerprint=fp, name="私有机甲", reference_only=False,
+                data=base64.b64encode(raw).decode("ascii"))
 
 
 def final_check(root):
@@ -137,6 +153,15 @@ def final_check(root):
         assert user["points"] == 17 and equipped_of(user)["blueprint_border"] == "border_gold"
         assert [item["code"] for item in db.list_shop_items(1) if item["owned"]] == ["border_gold"]
         assert sphere["author_blueprint_border"] == "border_gold"
+        from types import SimpleNamespace
+        from dspm import cloud
+
+        service = SimpleNamespace(store=db, remote=True)
+        refs = cloud.entries(service, 1)["items"]
+        assert len(refs) == 5 and all(item["reference"] for item in refs)
+        private, = cloud.entries(service, 2)["items"]
+        assert cloud.restore(service, 2, private["id"])["data"] == _private_item()["data"]
+        assert not cloud.entries(service, 3)["items"]
 
 
 def main():
@@ -163,6 +188,7 @@ def main():
                            cwd=src, env=env, check=True, timeout=90)
     result = {"complete": True, "baseline": BASELINE, "passed": [
         "旧库副本升级和标题当量回填", "新版恢复旧备份，旧版打开新版库并恢复新备份",
+        "云备份引用和私有原件随整库快照保留，分账号隔离",
         "旧版改名保留手填当量", "订阅、关注、收藏、讨论、积分与装扮保留",
         "恢复后无会话、历史或本机配置", "五份原件逐字节一致，SQLite 完整性检查通过",
     ]}
